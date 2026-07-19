@@ -1,4 +1,4 @@
-"""Entry point for Replit's Run button (and any host that runs `python main.py`)."""
+"""Entry point for running the app directly (`python main.py`)."""
 import os
 
 import uvicorn
