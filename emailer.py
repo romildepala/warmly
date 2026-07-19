@@ -1,0 +1,72 @@
+"""Email sending behind a tiny interface so the backend is swappable.
+
+  - DevConsoleSender: prints to stdout and captures to OUTBOX (default; no creds).
+  - GmailSmtpSender:   real sending via Gmail SMTP + an app password.
+
+To move to Resend / Brevo / SES later, write one more subclass with the same
+.send() signature and switch which one app.py instantiates.
+"""
+import smtplib
+from email import encoders
+from email.mime.base import MIMEBase
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+
+OUTBOX: list[dict] = []  # dev-mode capture, handy for tests / inspection
+
+
+class EmailSender:
+    def send(self, to: str, subject: str, body_text: str,
+             ics: str | None = None, ics_method: str | None = None) -> None:
+        raise NotImplementedError
+
+
+class DevConsoleSender(EmailSender):
+    def send(self, to, subject, body_text, ics=None, ics_method=None):
+        OUTBOX.append({
+            "to": to, "subject": subject, "body": body_text,
+            "ics_method": ics_method, "has_ics": bool(ics),
+        })
+        print("=" * 64)
+        print(f"TO: {to}")
+        print(f"SUBJECT: {subject}")
+        print()
+        print(body_text)
+        if ics:
+            print(f"\n[invite.ics attached - METHOD:{ics_method}]")
+        print("=" * 64)
+
+
+class GmailSmtpSender(EmailSender):
+    """Send through Gmail. Use an App Password (Google Account > Security >
+    App passwords), not your normal password."""
+
+    def __init__(self, user: str, app_password: str):
+        self.user = user
+        self.app_password = app_password
+
+    def send(self, to, subject, body_text, ics=None, ics_method=None):
+        msg = MIMEMultipart("mixed")
+        msg["From"] = self.user
+        msg["To"] = to
+        msg["Subject"] = subject
+
+        alt = MIMEMultipart("alternative")
+        alt.attach(MIMEText(body_text, "plain", "utf-8"))
+        if ics:
+            cal = MIMEText(ics, "calendar", "utf-8")
+            cal.set_param("method", ics_method or "REQUEST")
+            alt.attach(cal)
+        msg.attach(alt)
+
+        if ics:
+            part = MIMEBase("application", "ics")
+            part.set_payload(ics.encode("utf-8"))
+            encoders.encode_base64(part)
+            part.add_header("Content-Disposition", 'attachment; filename="invite.ics"')
+            msg.attach(part)
+
+        with smtplib.SMTP("smtp.gmail.com", 587) as s:
+            s.starttls()
+            s.login(self.user, self.app_password)
+            s.sendmail(self.user, [to], msg.as_string())

@@ -1,0 +1,221 @@
+"""Warmly - 1:1 MVP.
+
+Run:  uvicorn app:app --reload
+Then open http://localhost:8000
+
+Email defaults to dev console (printed + captured). To send for real, set
+EMAIL_BACKEND=gmail with GMAIL_USER and GMAIL_APP_PASSWORD.
+"""
+import html
+import os
+import uuid
+from datetime import datetime, timedelta
+
+from fastapi import FastAPI, Form, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+import gate
+import store
+from emailer import DevConsoleSender, GmailSmtpSender
+from ics import build_ics
+from meet_maps import VIDEO, PLACE, FREETEXT, resolve_where
+
+BASE_URL = os.getenv("BASE_URL", "http://localhost:8000")
+ORGANIZER_EMAIL = os.getenv("ORGANIZER_EMAIL", "warmly@example.com")
+
+if os.getenv("EMAIL_BACKEND") == "gmail":
+    SENDER = GmailSmtpSender(os.environ["GMAIL_USER"], os.environ["GMAIL_APP_PASSWORD"])
+else:
+    SENDER = DevConsoleSender()
+
+app = FastAPI()
+store.init_db()
+
+PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>{title}</title>
+<style>
+ body{{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:460px;margin:6vh auto;padding:0 20px;color:#1d1d1b;line-height:1.5}}
+ h1{{font-size:20px;font-weight:600;margin:0 0 4px}} p{{margin:.4em 0}}
+ .muted{{color:#777;font-size:14px}} label{{display:block;font-size:13px;color:#555;margin:14px 0 4px}}
+ input,select{{width:100%;font-size:15px;padding:9px;border:1px solid #ccc;border-radius:8px;box-sizing:border-box}}
+ .opts{{display:flex;gap:8px;margin:6px 0}}
+ .opt{{flex:1;text-align:center;padding:11px 6px;border:1px solid #bbb;border-radius:8px;font-size:15px;background:#fff;cursor:pointer;text-decoration:none;color:#1d1d1b}}
+ .opt.sel{{background:#E1F5EE;border-color:#1D9E75;color:#085041}}
+ button.primary{{width:100%;margin-top:18px;padding:11px;border:none;border-radius:8px;background:#1d1d1b;color:#fff;font-size:15px;cursor:pointer}}
+ form.inline{{flex:1;margin:0}} form.inline button{{width:100%;cursor:pointer}}
+ .card{{border:1px solid #eee;border-radius:12px;padding:16px;margin-top:14px}}
+</style>
+{body}"""
+
+
+def render(title, body):
+    return HTMLResponse(PAGE.format(title=html.escape(title), body=body))
+
+
+# ---------- intake ----------
+@app.get("/", response_class=HTMLResponse)
+def home():
+    body = """
+    <h1>Check if you should meet</h1>
+    <p class=muted>We ask them privately and only tell you both the outcome.</p>
+    <form method=post action="/meetings">
+      <label>Your email</label><input name=initiator_email type=email required>
+      <label>Your honest preference</label>
+      <select name=initiator_vote>
+        <option value=yes>Yes</option>
+        <option value=dont_mind>Don't mind</option>
+        <option value=no>No</option>
+      </select>
+      <label>Their email</label><input name=invitee_email type=email required>
+      <label>What</label><input name=title placeholder="Coffee" required>
+      <label>When</label><input name=start type=datetime-local required>
+      <label>Length (minutes)</label><input name=duration type=number value=30 min=5>
+      <label>Where</label>
+      <select name=where_type>
+        <option value=video>Video (Google Meet)</option>
+        <option value=place>A place (Google Maps)</option>
+        <option value=freetext>Type it myself (e.g. my house)</option>
+      </select>
+      <label>Place or note <span class=muted>(leave blank for video)</span></label>
+      <input name=where_text placeholder="Blue Bottle, Mint St / my house">
+      <button class=primary type=submit>Send to both</button>
+    </form>"""
+    return render("Warmly", body)
+
+
+@app.post("/meetings", response_class=HTMLResponse)
+def create(initiator_email: str = Form(...), initiator_vote: str = Form("yes"),
+           invitee_email: str = Form(...), title: str = Form(...),
+           start: str = Form(...), duration: int = Form(30),
+           where_type: str = Form(VIDEO), where_text: str = Form("")):
+    start_dt = datetime.fromisoformat(start)            # MVP: treated as UTC
+    end_dt = start_dt + timedelta(minutes=duration)
+    location, meet_url, maps_link = resolve_where(where_type, where_text.strip())
+
+    mid = store.create_meeting(
+        title=title, start_at=start_dt.isoformat(), end_at=end_dt.isoformat(),
+        where_type=where_type, location=location, meet_url=meet_url, maps_link=maps_link,
+        ics_uid=f"{uuid.uuid4().hex}@warmly", initiator_email=initiator_email,
+        initiator_vote=initiator_vote if initiator_vote in gate.VALID else "yes",
+        invitee_email=invitee_email,
+    )
+    send_invites(mid)
+    apply_gate(mid)  # in case the initiator already chose 'no'
+
+    body = f"""<h1>Sent</h1>
+    <p>Invites went to <b>{html.escape(initiator_email)}</b> and <b>{html.escape(invitee_email)}</b>.</p>
+    <p class=muted>Each can tap Yes / Don't mind / No anytime before it starts. It cancels the moment it can't go ahead, and once cancelled it stays cancelled.</p>
+    <p><a href="/">Set up another</a></p>"""
+    return render("Sent", body)
+
+
+# ---------- voting ----------
+@app.get("/v/{token}", response_class=HTMLResponse)
+def vote_page(token: str, choice: str = ""):
+    # GET never writes - safe against email link scanners.
+    m, p = store.get_by_token(token)
+    if not m:
+        return render("Not found", "<h1>Link not found</h1>")
+    current = choice if choice in gate.VALID else (p["vote"] or "")
+    when = datetime.fromisoformat(m["start_at"]).strftime("%a %d %b, %H:%M")
+    where_bits = ""
+    if m["meet_url"]:
+        where_bits = f'<p class=muted>Video · {html.escape(m["meet_url"])}</p>'
+    elif m["maps_link"]:
+        where_bits = f'<p class=muted>{html.escape(m["location"] or "")} · <a href="{html.escape(m["maps_link"])}">map</a></p>'
+    elif m["location"]:
+        where_bits = f'<p class=muted>{html.escape(m["location"])}</p>'
+
+    if m["status"] == "cancelled":
+        return render("Cancelled", f"""<h1>{html.escape(m['title'])}</h1>
+            <p class=muted>{when}</p>{where_bits}
+            <div class=card><p>This one's off — you've got the time back.</p>
+            <p class=muted>Cancelled meetings don't reopen. Start a new one to try again.</p></div>""")
+
+    def opt(val, label):
+        sel = " sel" if current == val else ""
+        return f'<form class="inline" method=post action="/v/{token}"><input type=hidden name=choice value="{val}"><button class="opt{sel}">{label}</button></form>'
+
+    body = f"""<h1>{html.escape(m['title'])}</h1>
+    <p class=muted>{when}</p>{where_bits}
+    <p>Are you up for it?</p>
+    <div class=opts>{opt('yes','Yes')}{opt('dont_mind',"Don't mind")}{opt('no','No')}</div>
+    <p class=muted>Private — they'll never see your answer, only whether it's on.
+    You can change this anytime before it starts.</p>
+    <div class=card><p class=muted>It's confirmed if at least one of you is keen and neither says no.
+    No reply counts as yes. You'll get a nudge 1 day and 2 hours before.</p></div>"""
+    return render(m["title"], body)
+
+
+@app.post("/v/{token}")
+def cast_vote(token: str, choice: str = Form(...)):
+    m, p = store.get_by_token(token)
+    if not m:
+        return render("Not found", "<h1>Link not found</h1>")
+    if m["status"] != "cancelled" and choice in gate.VALID:
+        store.set_vote(p["id"], choice)
+        apply_gate(m["id"])
+    return RedirectResponse(f"/v/{token}?choice={choice}", status_code=303)
+
+
+# ---------- engine ----------
+def apply_gate(mid):
+    m = store.get_meeting(mid)
+    if m["status"] == "cancelled":
+        return  # sticky: once cancelled, stays cancelled
+    parts = store.get_participants(mid)
+    if gate.evaluate([p["vote"] for p in parts]) == gate.CANCEL:
+        store.set_status(mid, "cancelled", bump_sequence=True, mark_cancel_sent=True)
+        send_cancel(mid)
+
+
+def _invite_body(m, token):
+    base = f"{BASE_URL}/v/{token}"
+    where = m["meet_url"] or (m["maps_link"] and f"{m['location']} ({m['maps_link']})") or m["location"] or ""
+    return (
+        f"{m['title']}\n{datetime.fromisoformat(m['start_at']).strftime('%a %d %b, %H:%M')}\n"
+        f"{where}\n\n"
+        f"Up for it?\n"
+        f"  Yes         {base}?choice=yes\n"
+        f"  Don't mind  {base}?choice=dont_mind\n"
+        f"  No          {base}?choice=no\n\n"
+        f"Private — only the outcome is shared. What's this? {base}\n"
+    )
+
+
+def send_invites(mid):
+    m = store.get_meeting(mid)
+    parts = store.get_participants(mid)
+    emails = [p["email"] for p in parts]
+    for p in parts:
+        ics = build_ics(method="REQUEST", uid=m["ics_uid"], sequence=m["sequence"],
+                        start=datetime.fromisoformat(m["start_at"]),
+                        end=datetime.fromisoformat(m["end_at"]),
+                        summary=m["title"], location=m["location"] or "",
+                        description=_invite_body(m, p["token"]),
+                        organizer_email=ORGANIZER_EMAIL, attendee_emails=emails)
+        SENDER.send(p["email"], f"{m['title']} — you in?", _invite_body(m, p["token"]),
+                    ics=ics, ics_method="REQUEST")
+
+
+def send_cancel(mid):
+    m = store.get_meeting(mid)
+    parts = store.get_participants(mid)
+    emails = [p["email"] for p in parts]
+    ics = build_ics(method="CANCEL", uid=m["ics_uid"], sequence=m["sequence"],
+                    start=datetime.fromisoformat(m["start_at"]),
+                    end=datetime.fromisoformat(m["end_at"]),
+                    summary=m["title"], location=m["location"] or "",
+                    description="Cancelled.", organizer_email=ORGANIZER_EMAIL,
+                    attendee_emails=emails)
+    # identical body to both - the blameless cancel
+    body = f"{m['title']} — cancelled.\nThis one's off. You've got the time back."
+    for p in parts:
+        SENDER.send(p["email"], f"{m['title']} — cancelled", body, ics=ics, ics_method="CANCEL")
+
+
+# ---------- reminders (run from cron) ----------
+@app.post("/tasks/reminders")
+def run_reminders():
+    from reminders import sweep
+    return {"sent": sweep(SENDER, BASE_URL)}
