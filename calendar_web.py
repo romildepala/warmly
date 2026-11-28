@@ -51,6 +51,17 @@ def register(app, ctx: dict):
     def all_busy():
         """Every calendar, plus Warmly meetings that are still on."""
         blocks = list(calcore.fresh_blocks())
+        # A cancelled Warmly meeting can linger in the calendar copies for a
+        # while (calendars refresh slowly), so drop those copies straight away.
+        gone = set()
+        for m in store.cancelled_meetings():
+            gone.add((datetime.fromisoformat(m["start_at"]).replace(tzinfo=timezone.utc),
+                      datetime.fromisoformat(m["end_at"]).replace(tzinfo=timezone.utc),
+                      m["title"].strip().lower()))
+        if gone:
+            blocks = [b for b in blocks
+                      if not any(b.start == s and b.end == e and t and t in (b.title or "").lower()
+                                 for s, e, t in gone)]
         for m in store.held_meetings():
             blocks.append(Busy(datetime.fromisoformat(m["start_at"]).replace(tzinfo=timezone.utc),
                                datetime.fromisoformat(m["end_at"]).replace(tzinfo=timezone.utc),

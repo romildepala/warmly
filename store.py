@@ -200,6 +200,11 @@ def held_meetings():
         return c.all("SELECT * FROM meetings WHERE status='held'")
 
 
+def cancelled_meetings():
+    with _conn() as c:
+        return c.all("SELECT * FROM meetings WHERE status='cancelled'")
+
+
 def mark_reminded(mid, which):
     """Older name used by the GitHub copy of reminders.py."""
     claim_reminder(mid, which)
