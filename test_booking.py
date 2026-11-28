@@ -39,12 +39,18 @@ days_ahead = 14
 [booking]
 enabled = true
 owner_name = "Romil"
-owner_email = "owner@example.com"
 lengths = [30, 60]
 hours = "09:00-17:00"
 min_notice_hours = 0
 days_ahead = 7
 buffer_min = 15
+[[booking_page]]
+slug = "work"
+owner_email = "owner@example.com"
+[[booking_page]]
+slug = "magic"
+owner_email = "magic@example.com"
+hours = "14:00-17:00"
 [[calendar]]
 name = "MVRX"
 type = "ics"
@@ -71,7 +77,11 @@ r = c.get("/me/tok-abc")
 check(r.status_code == 200 and "Secret board meeting" in r.text, "private view shows real titles")
 
 # Public view
-r = c.get("/book?len=30")
+check("/book/work" in r.text and "/book/magic" in r.text, "private view lists my booking links")
+check("magic@example.com" not in c.get("/book/work").text, "a booking link doesn't reveal other emails")
+check("/book/work" not in c.get("/book").text, "/book on its own doesn't list the links")
+check(c.get("/book/nope").text.count("isn't open") == 1, "unknown link is closed")
+r = c.get("/book/work?len=30")
 check(r.status_code == 200 and "Secret board meeting" not in r.text, "booking page hides titles")
 starts = re.findall(r"start=([0-9T:\-]+Z)&amp;len=30|start=([0-9T:\-]+Z)&len=30", r.text)
 starts = [a or b for a, b in starts]
@@ -88,16 +98,17 @@ check("09:00" in hrs and "12:30" in hrs, "free times around it are offered")
 # Book one
 slot = next(s for s, h in zip(tomorrow_starts, hrs) if h == "09:00")
 emailer.OUTBOX.clear()
-r = c.post("/book", data={"start": slot, "length": "30", "name": "Ada", "email": "ada@example.com",
+r = c.post("/book/work", data={"start": slot, "length": "30", "name": "Ada", "email": "ada@example.com",
                           "title": "Intro", "where_type": "video", "vote": "yes"})
 check("Booked" in r.text, "booking succeeds")
 to = sorted(m["to"] for m in emailer.OUTBOX)
 check(to == ["ada@example.com", "owner@example.com"], f"invites to both people: {to}")
 
 # Slot now gone, and double-booking refused
-r = c.get("/book?len=30")
+r = c.get("/book/work?len=30")
 check(slot not in r.text, "booked time disappears from the booking page")
-r = c.post("/book", data={"start": slot, "length": "30", "name": "Bob", "email": "bob@example.com",
+check(slot not in c.get("/book/magic?len=30").text, "a time booked on one link is gone from the others")
+r = c.post("/book/work", data={"start": slot, "length": "30", "name": "Bob", "email": "bob@example.com",
                           "title": "Hi", "where_type": "video"})
 check("just went" in r.text, "the same time can't be booked twice")
 
@@ -105,6 +116,17 @@ check("just went" in r.text, "the same time can't be booked twice")
 owner = [p for p in store.get_participants(store.held_meetings()[0]["id"]) if p["role"] == "invitee"][0]
 c.post(f"/v/{owner['token']}", data={"choice": "no"})
 check(not store.held_meetings(), "owner's private 'no' cancels it")
-check(slot in c.get("/book?len=30").text, "cancelled time is bookable again")
+check(slot in c.get("/book/work?len=30").text, "cancelled time is bookable again")
+
+# The magic link uses its own hours and sends to its own email
+r = c.get("/book/magic?len=30")
+m_starts = re.findall(r"start=([0-9T:\-]+Z)&", r.text)
+m_hrs = {datetime.fromisoformat(x.replace("Z", "+00:00")).astimezone(lon).hour for x in m_starts}
+check(m_hrs and min(m_hrs) >= 14, f"per-link hours respected: {sorted(m_hrs)}")
+emailer.OUTBOX.clear()
+c.post("/book/magic", data={"start": m_starts[0], "length": "30", "name": "Cy", "email": "cy@example.com",
+                            "title": "Show", "where_type": "video"})
+check(sorted(m["to"] for m in emailer.OUTBOX) == ["cy@example.com", "magic@example.com"],
+      "magic link invites go to the magic email")
 
 print("\nALL BOOKING CHECKS PASSED")

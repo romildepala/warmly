@@ -25,7 +25,7 @@ python -m calmerge check                # exit code 0 = all calendars OK
 | Run the web app | `python main.py` (port from `PORT`, default 8080) | Serves Warmly + `/cal/<token>.ics` |
 | Warmly reminder sweep | `curl -X POST $BASE_URL/tasks/reminders` | Every few minutes |
 | Private all-calendars page | `BASE_URL/me/<CALMERGE_FEED_TOKEN>` | Romil only |
-| Public booking page | `BASE_URL/book` | Safe to share; never shows event names |
+| Public booking links | `BASE_URL/book/<slug>` (one per `[[booking_page]]`) | Safe to share; never shows event names or other emails |
 | Tests | `python test_calmerge.py && python test_booking.py && python smoke_test.py` | Offline, send nothing |
 
 Output files land in `out/`: `merged.ics`, `busy.json`, `last_sync.json`

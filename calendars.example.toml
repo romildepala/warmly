@@ -12,21 +12,40 @@ workdays       = [1, 2, 3, 4, 5] # 1 = Monday ... 7 = Sunday
 days_back      = 1
 days_ahead     = 30
 
-# --- Public booking page (/book) -------------------------------------------
-# Shows only free times across ALL calendars below. Booked meetings go through
-# Warmly: both sides get an invite and a private Yes / Don't mind / No vote.
+# --- Booking links --------------------------------------------------------
+# [booking] = defaults for every booking link.
+# Each [[booking_page]] = one link, BASE_URL/book/<slug>, whose invites go to
+# its own email. Free time is ALWAYS checked across every calendar below, so
+# nobody can book over a meeting in another account. Links don't list each
+# other, so people who know you through one email never see the others.
 [booking]
-enabled            = true
-owner_name         = "Romil"
-owner_email        = "romil@mvrxlabs.com"   # where booking invites go
-lengths            = [30, 60]               # meeting lengths people can pick (minutes)
-hours              = "10:00-17:00"          # bookable hours (can be narrower than working hours)
-workdays           = [1, 2, 3, 4, 5]
-min_notice_hours   = 12                     # no bookings sooner than this
-days_ahead         = 14                     # how far ahead people can book
-buffer_min         = 15                     # keep this gap around other meetings
-slot_step_min      = 30                     # offer starts every 30 min
-ask_booker_keenness = true                  # booker privately says "keen" or "either way"
+enabled             = true
+owner_name          = "Romil"
+lengths             = [30, 60]   # meeting lengths people can pick (minutes)
+hours               = "10:00-17:00"
+workdays            = [1, 2, 3, 4, 5]
+min_notice_hours    = 12         # no bookings sooner than this
+days_ahead          = 14         # how far ahead people can book
+buffer_min          = 15         # keep this gap around other meetings
+slot_step_min       = 30         # offer starts every 30 min
+ask_booker_keenness = true       # booker privately says "keen" or "either way"
+
+[[booking_page]]
+slug        = "mvrx"
+owner_email = "romil@mvrxlabs.com"
+intro       = "MVRX Labs"
+
+[[booking_page]]
+slug        = "magic"
+owner_email = "romil@magicromil.com"
+intro       = "Magic Romil"
+
+[[booking_page]]
+slug        = "romil"
+owner_email = "romilpd@hotmail.com"
+# any [booking] setting can be changed per link, e.g.:
+# hours = "18:00-21:00"
+# workdays = [6, 7]
 
 # --- Calendars that sync directly ------------------------------------------
 # Google: Calendar settings > (pick calendar) > "Secret address in iCal format"
@@ -44,6 +63,13 @@ show_titles = true           # your private view shows real names; /book never d
 name = "Hotmail"
 type = "ics"
 url  = "env:ICS_HOTMAIL"
+show_titles = true
+
+# Magic Romil: if it's a Google account, same steps as MVRX above
+[[calendar]]
+name = "Magic Romil"
+type = "ics"
+url  = "env:ICS_MAGIC"
 show_titles = true
 
 # Gmail (later):

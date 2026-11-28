@@ -36,8 +36,8 @@ python test_calmerge.py     # offline test
 python test_booking.py      # offline test of /me and /book
 ```
 
-Two views: `/me/<token>` (private, everything) and `/book` (public, free slots only;
-bookings become Warmly meetings).
+Two views: `/me/<token>` (private, everything) and `/book/<slug>` (public, one link per
+email, free slots only; bookings become Warmly meetings).
 
 ```bash
 ```

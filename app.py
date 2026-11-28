@@ -324,55 +324,97 @@ def private_view(token: str, days: int = 14):
         pass
     body = (f"<h1>All my calendars</h1><p class=muted>Next {days} days · {legend}</p>{status}"
             + ("".join(rows) or "<p>Nothing booked.</p>")
-            + "<p class=muted style='margin-top:24px'><a href='/book'>Open my booking page</a></p>")
+            + "" + _booking_links_html())
     return render("All my calendars", body)
 
 
-def _booking_cfg():
+def _booking_links_html():
+    pages, _ = _booking_pages()
+    if not pages:
+        return ""
+    items = "".join(f"<li><a href='/book/{html.escape(sl)}'>/book/{html.escape(sl)}</a> "
+                    f"<span class=muted>invites go to {html.escape(p['owner_email'])}</span></li>"
+                    for sl, p in pages.items())
+    return f"<h2 style='font-size:15px;margin:28px 0 6px'>My booking links</h2><ul>{items}</ul>"
+
+
+def _booking_pages():
+    """Booking pages from calendars.toml. Each [[booking_page]] gets its own link
+    (/book/<slug>) and sends invites to its own email; settings not given on a
+    page come from [booking]. Free time is always checked across ALL calendars."""
     cfg = _cal_settings()
-    if not cfg or not cfg.get("booking", {}).get("enabled", False):
-        return None, None
-    return cfg["booking"], cfg["settings"]
+    if not cfg:
+        return {}, {}
+    defaults = cfg.get("booking", {})
+    if defaults.get("enabled", True) is False:
+        return {}, cfg["settings"]
+    pages = {}
+    for pg in cfg.get("booking_page", []):
+        merged = {**defaults, **pg}
+        if merged.get("enabled", True) and merged.get("slug") and merged.get("owner_email"):
+            pages[merged["slug"]] = merged
+    if not pages and defaults.get("owner_email"):  # older single-page setup
+        pages["me"] = {**defaults, "slug": "me"}
+    return pages, cfg["settings"]
+
+
+def _closed():
+    return render("Booking", "<h1>This booking link isn't open</h1>")
 
 
 @app.get("/book", response_class=HTMLResponse)
-def booking_page(len: int = 0):
+def booking_root():
+    # Deliberately no list of pages: each link is shared on its own, so people
+    # booking via one email never see the others.
+    pages, _ = _booking_pages()
+    if len(pages) == 1:
+        return RedirectResponse(f"/book/{next(iter(pages))}", status_code=303)
+    return _closed()
+
+
+@app.get("/book/{slug}", response_class=HTMLResponse)
+def booking_page(slug: str, len: int = 0):
     from datetime import timezone as tz
     from zoneinfo import ZoneInfo
     from calmerge import core as calcore
-    booking, settings = _booking_cfg()
+    pages, settings = _booking_pages()
+    booking = pages.get(slug)
     if not booking:
-        return render("Booking", "<h1>Booking isn't open right now</h1>")
+        return _closed()
     lengths = booking.get("lengths", [30])
     length = len if len in lengths else lengths[0]
     zone = ZoneInfo(settings.get("timezone", "Europe/London"))
     slots = calcore.bookable_slots(_all_busy(), datetime.now(tz.utc), booking, settings, length)
     who = html.escape(booking.get("owner_name", "me"))
+    intro = html.escape(booking.get("intro", ""))
     picker = " ".join(
-        f"<a class='opt{' sel' if L == length else ''}' href='/book?len={L}'>{L} min</a>" for L in lengths)
+        f"<a class='opt{' sel' if L == length else ''}' href='/book/{slug}?len={L}'>{L} min</a>"
+        for L in lengths)
     days, out = {}, []
     for t in slots:
         days.setdefault(t.astimezone(zone).strftime("%A %d %B"), []).append(t)
     for day, ts in days.items():
         btns = "".join(
             f"<a class=opt style='flex:0 0 auto;padding:8px 12px' "
-            f"href='/book/slot?start={t.strftime('%Y-%m-%dT%H:%MZ')}&len={length}'>"
+            f"href='/book/{slug}/slot?start={t.strftime('%Y-%m-%dT%H:%MZ')}&len={length}'>"
             f"{t.astimezone(zone):%H:%M}</a>" for t in ts)
         out.append(f"<h2 style='font-size:15px;margin:20px 0 6px'>{day}</h2>"
                    f"<div class=opts style='flex-wrap:wrap'>{btns}</div>")
     body = (f"<h1>Book time with {who}</h1>"
-            f"<p class=muted>Times shown in {html.escape(str(zone))}.</p>"
+            + (f"<p>{intro}</p>" if intro else "")
+            + f"<p class=muted>Times shown in {html.escape(str(zone))}.</p>"
             f"<div class=opts>{picker}</div>"
             + ("".join(out) or "<p>No free times in the next couple of weeks.</p>"))
     return render(f"Book {who}", body)
 
 
-@app.get("/book/slot", response_class=HTMLResponse)
-def booking_form(start: str, len: int = 30):
+@app.get("/book/{slug}/slot", response_class=HTMLResponse)
+def booking_form(slug: str, start: str, len: int = 30):
     from zoneinfo import ZoneInfo
-    booking, settings = _booking_cfg()
+    pages, settings = _booking_pages()
+    booking = pages.get(slug)
     if not booking:
-        return render("Booking", "<h1>Booking isn't open right now</h1>")
+        return _closed()
     zone = ZoneInfo(settings.get("timezone", "Europe/London"))
     t = datetime.fromisoformat(start.replace("Z", "+00:00"))
     keen = ""
@@ -382,7 +424,7 @@ def booking_form(start: str, len: int = 30):
       <option value=dont_mind>Happy either way</option></select>"""
     body = f"""<h1>{t.astimezone(zone):%A %d %B, %H:%M}</h1>
     <p class=muted>{len} minutes · with {html.escape(booking.get('owner_name', 'me'))}</p>
-    <form method=post action="/book">
+    <form method=post action="/book/{slug}">
       <input type=hidden name=start value="{html.escape(start)}"><input type=hidden name=length value="{len}">
       <label>Your name</label><input name=name required>
       <label>Your email</label><input name=email type=email required>
@@ -400,23 +442,23 @@ def booking_form(start: str, len: int = 30):
     return render("Book", body)
 
 
-@app.post("/book", response_class=HTMLResponse)
-def booking_submit(start: str = Form(...), length: int = Form(30), name: str = Form(...),
-                   email: str = Form(...), title: str = Form(...),
+@app.post("/book/{slug}", response_class=HTMLResponse)
+def booking_submit(slug: str, start: str = Form(...), length: int = Form(30),
+                   name: str = Form(...), email: str = Form(...), title: str = Form(...),
                    where_type: str = Form(VIDEO), where_text: str = Form(""),
                    vote: str = Form("yes")):
     from datetime import timezone as tz
     from calmerge import core as calcore
-    booking, settings = _booking_cfg()
+    pages, settings = _booking_pages()
+    booking = pages.get(slug)
     if not booking:
-        return render("Booking", "<h1>Booking isn't open right now</h1>")
+        return _closed()
     t = datetime.fromisoformat(start.replace("Z", "+00:00"))
     if length not in booking.get("lengths", [30]):
         return render("Booking", "<h1>That length isn't available</h1>")
     # re-check against fresh calendars: the slot may have gone since the page loaded
-    ok = t in calcore.bookable_slots(_all_busy(), datetime.now(tz.utc), booking, settings, length)
-    if not ok:
-        return render("Taken", "<h1>Sorry, that time just went</h1><p><a href='/book'>Pick another</a></p>")
+    if t not in calcore.bookable_slots(_all_busy(), datetime.now(tz.utc), booking, settings, length):
+        return render("Taken", f"<h1>Sorry, that time just went</h1><p><a href='/book/{slug}'>Pick another</a></p>")
     vote = vote if vote in ("yes", "dont_mind") else "yes"
     new_meeting(initiator_email=email, initiator_vote=vote,
                 invitee_email=booking["owner_email"],

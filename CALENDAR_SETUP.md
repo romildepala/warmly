@@ -47,14 +47,17 @@ When the app is running online:
 - **Your private view**: `BASE_URL/me/<your secret token>`. Every calendar in
   one list, colour-coded, with real meeting names. Only people with the link
   can open it, so keep it to yourself.
-- **Your public booking page**: `BASE_URL/book`. Share this one. People see only
-  times you're free on *every* calendar (never what you're doing), pick a
-  length and a time, and book. Settings live under `[booking]` in
-  `calendars.toml` (bookable hours, notice, buffer, lengths).
+- **Your booking links**: one per email, e.g. `BASE_URL/book/mvrx`,
+  `BASE_URL/book/magic`, `BASE_URL/book/romil`. Share the one that matches how
+  the person knows you. Each link sends the invite to its own email, but checks
+  free time across *every* calendar, so nobody can book over a meeting in
+  another account. People see only free times, never what you're doing, and a
+  link never mentions your other emails. Defaults live under `[booking]`, and
+  each `[[booking_page]]` can change hours, lengths and so on for its link.
 
 A booking is a normal Warmly meeting: you both get a calendar invite and a
 private Yes / Don't mind / No vote. If either of you says No, it quietly
-cancels for both and the time reopens on the booking page. Booked meetings
+cancels for both and the time reopens on every booking link. Booked meetings
 are also treated as busy, so nobody can double-book you.
 
 ## Seeing it in Google Calendar
