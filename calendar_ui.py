@@ -80,6 +80,9 @@ input:focus,select:focus{outline:2px solid var(--accent);outline-offset:-1px;bor
 .seg label:has(input:checked){border-color:var(--accent);background:var(--accent-soft);color:var(--accent);font-weight:600}
 .btn{display:inline-flex;align-items:center;justify-content:center;height:46px;padding:0 26px;margin-top:26px;border:0;border-radius:999px;background:var(--accent);color:#fff;font:inherit;font-weight:700;cursor:pointer;text-decoration:none}
 .btn:hover{filter:brightness(.95)}
+.btn:disabled{opacity:.75;cursor:wait}
+.spin{width:15px;height:15px;margin-right:10px;border:2px solid rgba(255,255,255,.45);border-top-color:#fff;border-radius:50%;animation:sp .7s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
 .note{color:var(--muted);font-size:13px;margin-top:14px}
 .okmark{width:56px;height:56px;border-radius:50%;background:#dcfce7;color:var(--ok);display:grid;place-items:center;margin-bottom:16px}
 .okmark svg{width:28px;height:28px;flex-basis:28px;stroke-width:2.4}
@@ -157,6 +160,11 @@ draw();list();
 """
 
 WHERE_JS = """
+document.querySelector('form').addEventListener('submit',e=>{
+ const b=document.getElementById('go'); if(b.disabled){e.preventDefault();return}
+ b.disabled=true; b.innerHTML='<span class=spin></span>Booking\u2026';
+});
+window.addEventListener('pageshow',()=>{const b=document.getElementById('go');if(b){b.disabled=false;b.textContent='Schedule meeting'}});
 document.querySelectorAll('input[name=where_type]').forEach(r=>r.onchange=()=>{
  const v=document.querySelector('input[name=where_type]:checked').value;
  const box=document.getElementById('wherebox');box.style.display=v==='video'?'none':'block';
@@ -234,7 +242,7 @@ def form_page(*, slug: str, owner: str, intro: str, zone: str, length: int, star
         "<label><input type=radio name=where_type value=freetext>Phone / other</label></div>"
         "<div id=wherebox style='display:none'><label id=wherelabel for=w>Where should we meet?</label>"
         "<input id=w name=where_text></div>"
-        "<button class=btn type=submit>Schedule meeting</button>"
+        "<button class=btn type=submit id=go>Schedule meeting</button>"
         "<p class=note>It's booked straight away. You'll both get a calendar invite.</p>"
         "</form></section></div></div>")
     return page("Enter details", body, script=WHERE_JS)
