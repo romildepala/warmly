@@ -33,6 +33,13 @@ python -m calmerge check    # is every calendar readable?
 python -m calmerge sync     # build out/merged.ics
 python -m calmerge free     # free time across everything
 python test_calmerge.py     # offline test
+python test_booking.py      # offline test of /me and /book
+```
+
+Two views: `/me/<token>` (private, everything) and `/book` (public, free slots only;
+bookings become Warmly meetings).
+
+```bash
 ```
 
 ## Run

@@ -1,0 +1,110 @@
+"""Offline test for the two views (/me private, /book public). Run: python test_booking.py
+Uses a fake calendar file, a throwaway database and the dev email backend."""
+import os
+import re
+import tempfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+
+def check(cond, msg):
+    assert cond, msg
+    print(f"ok  {msg}")
+
+
+d = Path(tempfile.mkdtemp())
+os.chdir(d)
+os.environ.update({"CALMERGE_FEED_TOKEN": "tok-abc", "CALMERGE_MAX_AGE_MIN": "0",
+                   "EMAIL_BACKEND": ""})
+
+# A busy block tomorrow 10:00-12:00 London, called "Secret board meeting"
+tomorrow = (datetime.now(timezone.utc) + timedelta(days=1)).date()
+while tomorrow.isoweekday() > 5:
+    tomorrow += timedelta(days=1)
+day = tomorrow.strftime("%Y%m%d")
+(d / "work.ics").write_text(f"""BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:w1
+DTSTART;TZID=Europe/London:{day}T100000
+DTEND;TZID=Europe/London:{day}T120000
+SUMMARY:Secret board meeting
+END:VEVENT
+END:VCALENDAR
+""")
+(d / "calendars.toml").write_text(f"""
+[settings]
+timezone = "Europe/London"
+days_ahead = 14
+[booking]
+enabled = true
+owner_name = "Romil"
+owner_email = "owner@example.com"
+lengths = [30, 60]
+hours = "09:00-17:00"
+min_notice_hours = 0
+days_ahead = 7
+buffer_min = 15
+[[calendar]]
+name = "MVRX"
+type = "ics"
+file = "{d / 'work.ics'}"
+show_titles = true
+""")
+
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import store
+store.DB_PATH = str(d / "test.db")
+from fastapi.testclient import TestClient
+import app as webapp
+import emailer
+from calmerge import core
+core.OUT_DIR = d / "out"
+core.DEFAULT_CONFIG = str(d / "calendars.toml")
+store.init_db()
+c = TestClient(webapp.app)
+
+# Private view
+check(c.get("/me/wrong").status_code == 404, "private view refuses a wrong link")
+r = c.get("/me/tok-abc")
+check(r.status_code == 200 and "Secret board meeting" in r.text, "private view shows real titles")
+
+# Public view
+r = c.get("/book?len=30")
+check(r.status_code == 200 and "Secret board meeting" not in r.text, "booking page hides titles")
+starts = re.findall(r"start=([0-9T:\-]+Z)&amp;len=30|start=([0-9T:\-]+Z)&len=30", r.text)
+starts = [a or b for a, b in starts]
+tomorrow_starts = [s for s in starts if s.startswith(tomorrow.isoformat())]
+# London is UTC in winter, UTC+1 in summer; compare in London time
+from zoneinfo import ZoneInfo
+lon = ZoneInfo("Europe/London")
+hrs = [datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(lon).strftime("%H:%M")
+       for s in tomorrow_starts]
+check("10:00" not in hrs and "11:30" not in hrs, f"busy time not offered: {hrs[:12]}")
+check("09:30" not in hrs, "15-min buffer before a meeting respected (09:30-10:00 hidden)")
+check("09:00" in hrs and "12:30" in hrs, "free times around it are offered")
+
+# Book one
+slot = next(s for s, h in zip(tomorrow_starts, hrs) if h == "09:00")
+emailer.OUTBOX.clear()
+r = c.post("/book", data={"start": slot, "length": "30", "name": "Ada", "email": "ada@example.com",
+                          "title": "Intro", "where_type": "video", "vote": "yes"})
+check("Booked" in r.text, "booking succeeds")
+to = sorted(m["to"] for m in emailer.OUTBOX)
+check(to == ["ada@example.com", "owner@example.com"], f"invites to both people: {to}")
+
+# Slot now gone, and double-booking refused
+r = c.get("/book?len=30")
+check(slot not in r.text, "booked time disappears from the booking page")
+r = c.post("/book", data={"start": slot, "length": "30", "name": "Bob", "email": "bob@example.com",
+                          "title": "Hi", "where_type": "video"})
+check("just went" in r.text, "the same time can't be booked twice")
+
+# Owner says no -> Warmly cancels -> the slot reopens
+owner = [p for p in store.get_participants(store.held_meetings()[0]["id"]) if p["role"] == "invitee"][0]
+c.post(f"/v/{owner['token']}", data={"choice": "no"})
+check(not store.held_meetings(), "owner's private 'no' cancels it")
+check(slot in c.get("/book?len=30").text, "cancelled time is bookable again")
+
+print("\nALL BOOKING CHECKS PASSED")

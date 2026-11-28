@@ -113,3 +113,54 @@ def free_slots(blocks: list[Busy], day_from: datetime, days: int, tzname: str,
 def is_free(blocks: list[Busy], start: datetime, end: datetime) -> bool:
     """For Warmly: is this slot clear on every calendar?"""
     return not any(b.start < end and b.end > start for b in blocks)
+
+
+def load_busy_json(out_dir: Path = OUT_DIR) -> list[Busy]:
+    p = out_dir / "busy.json"
+    if not p.exists():
+        return []
+    return [Busy(datetime.fromisoformat(b["start"]), datetime.fromisoformat(b["end"]),
+                 b["source"], b.get("title", ""), b.get("inferred", False))
+            for b in json.loads(p.read_text())]
+
+
+def fresh_blocks(config_path: str | None = None, max_age_min: int | None = None) -> list[Busy]:
+    """Busy blocks from the last sync, re-syncing first if that copy is old."""
+    import time as _time
+    config_path = config_path or DEFAULT_CONFIG
+    max_age = (max_age_min if max_age_min is not None
+               else int(os.getenv("CALMERGE_MAX_AGE_MIN", "30"))) * 60
+    feed = OUT_DIR / "busy.json"
+    stale = not feed.exists() or (_time.time() - feed.stat().st_mtime) > max_age
+    if stale and Path(config_path).exists():
+        try:
+            sync(load_config(config_path), OUT_DIR)
+        except Exception as e:  # keep serving the last good copy
+            print(f"calmerge refresh failed: {e}")
+    return load_busy_json(OUT_DIR)
+
+
+def bookable_slots(blocks: list[Busy], now: datetime, booking: dict, settings: dict,
+                   length_min: int):
+    """Start times someone else may book: inside working hours, clear on every
+    calendar (plus a buffer either side), at least `min_notice_hours` away."""
+    step = timedelta(minutes=int(booking.get("slot_step_min", 30)))
+    buf = timedelta(minutes=int(booking.get("buffer_min", 0)))
+    length = timedelta(minutes=length_min)
+    earliest = now + timedelta(hours=float(booking.get("min_notice_hours", 12)))
+    padded = [Busy(b.start - buf, b.end + buf, b.source) for b in blocks]
+    gaps = free_slots(padded, earliest, int(booking.get("days_ahead", 14)),
+                      settings.get("timezone", "Europe/London"),
+                      booking.get("hours", settings.get("working_hours", "09:00-18:00")),
+                      length_min, tuple(booking.get("workdays", settings.get("workdays", [1, 2, 3, 4, 5]))))
+    out = []
+    for gs, ge in gaps:
+        # line slot starts up with the step (e.g. :00 and :30)
+        t = gs.replace(second=0, microsecond=0)
+        mins = step.seconds // 60
+        if t.minute % mins:
+            t += timedelta(minutes=mins - t.minute % mins)
+        while t + length <= ge:
+            out.append(t)
+            t += step
+    return out

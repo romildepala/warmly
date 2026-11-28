@@ -40,6 +40,23 @@ Treat these links like passwords: anyone with one can see when you're busy.
 5. Build: `python -m calmerge sync` writes `out/merged.ics`.
 6. See your free time across everything: `python -m calmerge free --days 7`
 
+## The two views
+
+When the app is running online:
+
+- **Your private view**: `BASE_URL/me/<your secret token>`. Every calendar in
+  one list, colour-coded, with real meeting names. Only people with the link
+  can open it, so keep it to yourself.
+- **Your public booking page**: `BASE_URL/book`. Share this one. People see only
+  times you're free on *every* calendar (never what you're doing), pick a
+  length and a time, and book. Settings live under `[booking]` in
+  `calendars.toml` (bookable hours, notice, buffer, lengths).
+
+A booking is a normal Warmly meeting: you both get a calendar invite and a
+private Yes / Don't mind / No vote. If either of you says No, it quietly
+cancels for both and the time reopens on the booking page. Booked meetings
+are also treated as busy, so nobody can double-book you.
+
 ## Seeing it in Google Calendar
 
 The app (`uvicorn app:app`) serves the combined calendar at a secret link:

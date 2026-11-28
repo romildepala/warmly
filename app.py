@@ -83,15 +83,11 @@ def home():
     return render("Warmly", body)
 
 
-@app.post("/meetings", response_class=HTMLResponse)
-def create(initiator_email: str = Form(...), initiator_vote: str = Form("yes"),
-           invitee_email: str = Form(...), title: str = Form(...),
-           start: str = Form(...), duration: int = Form(30),
-           where_type: str = Form(VIDEO), where_text: str = Form("")):
-    start_dt = datetime.fromisoformat(start)            # MVP: treated as UTC
+def new_meeting(*, initiator_email, initiator_vote, invitee_email, title, start_dt,
+                duration, where_type, where_text):
+    """Create a Warmly meeting, send both invites, and apply the gate."""
     end_dt = start_dt + timedelta(minutes=duration)
     location, meet_url, maps_link = resolve_where(where_type, where_text.strip())
-
     mid = store.create_meeting(
         title=title, start_at=start_dt.isoformat(), end_at=end_dt.isoformat(),
         where_type=where_type, location=location, meet_url=meet_url, maps_link=maps_link,
@@ -101,6 +97,18 @@ def create(initiator_email: str = Form(...), initiator_vote: str = Form("yes"),
     )
     send_invites(mid)
     apply_gate(mid)  # in case the initiator already chose 'no'
+    return mid
+
+
+@app.post("/meetings", response_class=HTMLResponse)
+def create(initiator_email: str = Form(...), initiator_vote: str = Form("yes"),
+           invitee_email: str = Form(...), title: str = Form(...),
+           start: str = Form(...), duration: int = Form(30),
+           where_type: str = Form(VIDEO), where_text: str = Form("")):
+    start_dt = datetime.fromisoformat(start)            # MVP: treated as UTC
+    new_meeting(initiator_email=initiator_email, initiator_vote=initiator_vote,
+                invitee_email=invitee_email, title=title, start_dt=start_dt,
+                duration=duration, where_type=where_type, where_text=where_text)
 
     body = f"""<h1>Sent</h1>
     <p>Invites went to <b>{html.escape(initiator_email)}</b> and <b>{html.escape(invitee_email)}</b>.</p>
@@ -248,3 +256,172 @@ def merged_calendar(token: str):
     if not feed.exists():
         return Response("Calendar not built yet - run: python -m calmerge sync", status_code=503)
     return Response(feed.read_text(), media_type="text/calendar; charset=utf-8")
+
+
+# ---------- the two calendar views ----------
+#   /me/<CALMERGE_FEED_TOKEN>   private: every calendar merged, with details
+#   /book                       public: only free slots, anyone can book one
+def _cal_settings():
+    from pathlib import Path
+    from calmerge import core as calcore
+    if not Path(calcore.DEFAULT_CONFIG).exists():
+        return None
+    return calcore.load_config()
+
+
+def _all_busy():
+    """Every calendar, plus Warmly meetings that are still on."""
+    from datetime import timezone as tz
+    from calmerge import core as calcore
+    from calmerge.model import Busy
+    blocks = list(calcore.fresh_blocks())
+    for m in store.held_meetings():
+        blocks.append(Busy(datetime.fromisoformat(m["start_at"]).replace(tzinfo=tz.utc),
+                           datetime.fromisoformat(m["end_at"]).replace(tzinfo=tz.utc),
+                           "Warmly", m["title"]))
+    return blocks
+
+
+@app.get("/me/{token}", response_class=HTMLResponse)
+def private_view(token: str, days: int = 14):
+    import hmac
+    from datetime import timezone as tz
+    from zoneinfo import ZoneInfo
+    from fastapi.responses import Response
+    expected = os.getenv("CALMERGE_FEED_TOKEN", "")
+    if not expected or not hmac.compare_digest(token, expected):
+        return Response("Not found", status_code=404)
+    cfg = _cal_settings() or {"settings": {}}
+    zone = ZoneInfo(cfg["settings"].get("timezone", "Europe/London"))
+    now = datetime.now(tz.utc)
+    blocks = [b for b in _all_busy() if b.end > now and b.start < now + timedelta(days=days)]
+    blocks.sort(key=lambda b: b.start)
+    sources = sorted({b.source for b in blocks})
+    palette = ["#1D9E75", "#3B6FD8", "#C2571A", "#8A4FBF", "#B0306A", "#5C7A1E"]
+    colour = {s: palette[i % len(palette)] for i, s in enumerate(sources)}
+    rows, last_day = [], None
+    for b in blocks:
+        s, e = b.start.astimezone(zone), b.end.astimezone(zone)
+        day = s.strftime("%A %d %B")
+        if day != last_day:
+            rows.append(f"<h2 style='font-size:15px;margin:22px 0 6px'>{day}</h2>")
+            last_day = day
+        guess = " <span class=muted>(guess)</span>" if b.inferred else ""
+        rows.append(
+            f"<div class=card style='margin-top:6px;padding:10px 12px;border-left:4px solid {colour[b.source]}'>"
+            f"<b>{s:%H:%M}–{e:%H:%M}</b> {html.escape(b.title or 'Busy')}{guess}"
+            f"<div class=muted>{html.escape(b.source)}</div></div>")
+    legend = " ".join(f"<span style='color:{colour[s]}'>●</span> {html.escape(s)}" for s in sources)
+    status = ""
+    try:
+        import json as _json
+        from calmerge import core as calcore
+        rep = _json.loads((calcore.OUT_DIR / "last_sync.json").read_text())
+        bad = [c["name"] for c in rep["calendars"] if c["status"] == "error"]
+        status = f"<p class=muted>Last updated {rep['synced_at'][:16].replace('T', ' ')} UTC"
+        status += (f" · <b style='color:#B0306A'>couldn't read: {html.escape(', '.join(bad))}</b>" if bad else "") + "</p>"
+    except Exception:
+        pass
+    body = (f"<h1>All my calendars</h1><p class=muted>Next {days} days · {legend}</p>{status}"
+            + ("".join(rows) or "<p>Nothing booked.</p>")
+            + "<p class=muted style='margin-top:24px'><a href='/book'>Open my booking page</a></p>")
+    return render("All my calendars", body)
+
+
+def _booking_cfg():
+    cfg = _cal_settings()
+    if not cfg or not cfg.get("booking", {}).get("enabled", False):
+        return None, None
+    return cfg["booking"], cfg["settings"]
+
+
+@app.get("/book", response_class=HTMLResponse)
+def booking_page(len: int = 0):
+    from datetime import timezone as tz
+    from zoneinfo import ZoneInfo
+    from calmerge import core as calcore
+    booking, settings = _booking_cfg()
+    if not booking:
+        return render("Booking", "<h1>Booking isn't open right now</h1>")
+    lengths = booking.get("lengths", [30])
+    length = len if len in lengths else lengths[0]
+    zone = ZoneInfo(settings.get("timezone", "Europe/London"))
+    slots = calcore.bookable_slots(_all_busy(), datetime.now(tz.utc), booking, settings, length)
+    who = html.escape(booking.get("owner_name", "me"))
+    picker = " ".join(
+        f"<a class='opt{' sel' if L == length else ''}' href='/book?len={L}'>{L} min</a>" for L in lengths)
+    days, out = {}, []
+    for t in slots:
+        days.setdefault(t.astimezone(zone).strftime("%A %d %B"), []).append(t)
+    for day, ts in days.items():
+        btns = "".join(
+            f"<a class=opt style='flex:0 0 auto;padding:8px 12px' "
+            f"href='/book/slot?start={t.strftime('%Y-%m-%dT%H:%MZ')}&len={length}'>"
+            f"{t.astimezone(zone):%H:%M}</a>" for t in ts)
+        out.append(f"<h2 style='font-size:15px;margin:20px 0 6px'>{day}</h2>"
+                   f"<div class=opts style='flex-wrap:wrap'>{btns}</div>")
+    body = (f"<h1>Book time with {who}</h1>"
+            f"<p class=muted>Times shown in {html.escape(str(zone))}.</p>"
+            f"<div class=opts>{picker}</div>"
+            + ("".join(out) or "<p>No free times in the next couple of weeks.</p>"))
+    return render(f"Book {who}", body)
+
+
+@app.get("/book/slot", response_class=HTMLResponse)
+def booking_form(start: str, len: int = 30):
+    from zoneinfo import ZoneInfo
+    booking, settings = _booking_cfg()
+    if not booking:
+        return render("Booking", "<h1>Booking isn't open right now</h1>")
+    zone = ZoneInfo(settings.get("timezone", "Europe/London"))
+    t = datetime.fromisoformat(start.replace("Z", "+00:00"))
+    keen = ""
+    if booking.get("ask_booker_keenness", True):
+        keen = """<label>How keen are you? <span class=muted>(private)</span></label>
+      <select name=vote><option value=yes>Keen</option>
+      <option value=dont_mind>Happy either way</option></select>"""
+    body = f"""<h1>{t.astimezone(zone):%A %d %B, %H:%M}</h1>
+    <p class=muted>{len} minutes · with {html.escape(booking.get('owner_name', 'me'))}</p>
+    <form method=post action="/book">
+      <input type=hidden name=start value="{html.escape(start)}"><input type=hidden name=length value="{len}">
+      <label>Your name</label><input name=name required>
+      <label>Your email</label><input name=email type=email required>
+      <label>What's it about?</label><input name=title placeholder="Intro call" required>
+      <label>Where</label>
+      <select name=where_type><option value=video>Video (Google Meet)</option>
+      <option value=place>A place</option><option value=freetext>Phone / other</option></select>
+      <label>Place or details <span class=muted>(leave blank for video)</span></label>
+      <input name=where_text>
+      {keen}
+      <button class=primary type=submit>Book it</button>
+    </form>
+    <p class=muted>You'll both get a calendar invite. Either of you can privately say
+    you're not up for it, and it quietly cancels for both. Nobody sees who said what.</p>"""
+    return render("Book", body)
+
+
+@app.post("/book", response_class=HTMLResponse)
+def booking_submit(start: str = Form(...), length: int = Form(30), name: str = Form(...),
+                   email: str = Form(...), title: str = Form(...),
+                   where_type: str = Form(VIDEO), where_text: str = Form(""),
+                   vote: str = Form("yes")):
+    from datetime import timezone as tz
+    from calmerge import core as calcore
+    booking, settings = _booking_cfg()
+    if not booking:
+        return render("Booking", "<h1>Booking isn't open right now</h1>")
+    t = datetime.fromisoformat(start.replace("Z", "+00:00"))
+    if length not in booking.get("lengths", [30]):
+        return render("Booking", "<h1>That length isn't available</h1>")
+    # re-check against fresh calendars: the slot may have gone since the page loaded
+    ok = t in calcore.bookable_slots(_all_busy(), datetime.now(tz.utc), booking, settings, length)
+    if not ok:
+        return render("Taken", "<h1>Sorry, that time just went</h1><p><a href='/book'>Pick another</a></p>")
+    vote = vote if vote in ("yes", "dont_mind") else "yes"
+    new_meeting(initiator_email=email, initiator_vote=vote,
+                invitee_email=booking["owner_email"],
+                title=f"{title} ({name})", start_dt=t.astimezone(tz.utc).replace(tzinfo=None),
+                duration=length, where_type=where_type, where_text=where_text)
+    return render("Booked", f"""<h1>Booked</h1>
+      <p>Check {html.escape(email)} for the calendar invite.</p>
+      <p class=muted>If either of you isn't up for it, it cancels quietly for both.</p>""")

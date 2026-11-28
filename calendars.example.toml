@@ -12,25 +12,45 @@ workdays       = [1, 2, 3, 4, 5] # 1 = Monday ... 7 = Sunday
 days_back      = 1
 days_ahead     = 30
 
+# --- Public booking page (/book) -------------------------------------------
+# Shows only free times across ALL calendars below. Booked meetings go through
+# Warmly: both sides get an invite and a private Yes / Don't mind / No vote.
+[booking]
+enabled            = true
+owner_name         = "Romil"
+owner_email        = "romil@mvrxlabs.com"   # where booking invites go
+lengths            = [30, 60]               # meeting lengths people can pick (minutes)
+hours              = "10:00-17:00"          # bookable hours (can be narrower than working hours)
+workdays           = [1, 2, 3, 4, 5]
+min_notice_hours   = 12                     # no bookings sooner than this
+days_ahead         = 14                     # how far ahead people can book
+buffer_min         = 15                     # keep this gap around other meetings
+slot_step_min      = 30                     # offer starts every 30 min
+ask_booker_keenness = true                  # booker privately says "keen" or "either way"
+
 # --- Calendars that sync directly ------------------------------------------
 # Google: Calendar settings > (pick calendar) > "Secret address in iCal format"
-[[calendar]]
-name = "Personal (Gmail)"
-type = "ics"
-url  = "env:ICS_PERSONAL"
-show_titles = false          # true = show real event names in the merged calendar
-
+# MVRX (Google Workspace): Google Calendar > Settings > romil@mvrxlabs.com >
+# "Secret address in iCal format"
 [[calendar]]
 name = "MVRX"
 type = "ics"
 url  = "env:ICS_MVRX"
+show_titles = true           # your private view shows real names; /book never does
 
-# Outlook / Microsoft 365: Settings > Calendar > Shared calendars >
-# Publish a calendar > "Can view when I'm busy" > copy the ICS link
+# Hotmail (Outlook.com): outlook.live.com > Settings > Calendar > Shared calendars >
+# Publish a calendar > "Can view all details" > Publish > copy the ICS link
+[[calendar]]
+name = "Hotmail"
+type = "ics"
+url  = "env:ICS_HOTMAIL"
+show_titles = true
+
+# Gmail (later):
 # [[calendar]]
-# name = "Nordic"
+# name = "Personal (Gmail)"
 # type = "ics"
-# url  = "env:ICS_NORDIC"
+# url  = "env:ICS_PERSONAL"
 
 # --- Client calendars you can't link directly ------------------------------
 # Option 1 (exact): a Calendly account connected to that client calendar.
