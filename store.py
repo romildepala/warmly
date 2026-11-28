@@ -1,65 +1,143 @@
-"""SQLite storage. Two tables, isolated here so a future move to Postgres is
-a contained change (swap the connection + a few SQL dialect bits)."""
+"""Storage. Two tables, isolated here so the backend is a contained change.
+
+- If DATABASE_URL is set (e.g. Replit's built-in PostgreSQL), data lives in
+  Postgres and survives restarts and republishing.
+- Otherwise it uses a local SQLite file (warmly.db), handy for tests and
+  running on a laptop.
+"""
+import os
 import secrets
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from datetime import datetime
 
 DB_PATH = "warmly.db"
 
 
+def _pg_url():
+    return os.getenv("DATABASE_URL", "").strip()
+
+
+def _is_pg():
+    return bool(_pg_url())
+
+
+class _Conn:
+    """Tiny wrapper so the SQL below works on both SQLite and Postgres.
+    Queries are written with '?' placeholders; rows come back as dicts."""
+
+    def __init__(self):
+        self.pg = _is_pg()
+        if self.pg:
+            import psycopg2
+            import psycopg2.extras
+            self.raw = psycopg2.connect(_pg_url())
+            self._cursor = lambda: self.raw.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        else:
+            self.raw = sqlite3.connect(DB_PATH)
+            self.raw.row_factory = sqlite3.Row
+            self.raw.execute("PRAGMA foreign_keys = ON")
+            self._cursor = self.raw.cursor
+
+    def execute(self, sql, params=()):
+        if self.pg:
+            sql = sql.replace("?", "%s")
+        cur = self._cursor()
+        cur.execute(sql, params)
+        return cur
+
+    def one(self, sql, params=()):
+        row = self.execute(sql, params).fetchone()
+        return dict(row) if row else None
+
+    def all(self, sql, params=()):
+        return [dict(r) for r in self.execute(sql, params).fetchall()]
+
+
+@contextmanager
 def _conn():
-    c = sqlite3.connect(DB_PATH)
-    c.row_factory = sqlite3.Row
-    c.execute("PRAGMA foreign_keys = ON")
-    return c
+    c = _Conn()
+    try:
+        yield c
+        c.raw.commit()
+    except Exception:
+        c.raw.rollback()
+        raise
+    finally:
+        c.raw.close()
+
+
+SCHEMA = [
+    """CREATE TABLE IF NOT EXISTS meetings (
+        id            TEXT PRIMARY KEY,
+        ics_uid       TEXT NOT NULL,
+        sequence      INTEGER NOT NULL DEFAULT 0,
+        title         TEXT NOT NULL,
+        start_at      TEXT NOT NULL,
+        end_at        TEXT NOT NULL,
+        where_type    TEXT NOT NULL,
+        location      TEXT,
+        meet_url      TEXT,
+        maps_link     TEXT,
+        status        TEXT NOT NULL DEFAULT 'held',
+        cancel_sent_at TEXT,
+        reminded_24h  INTEGER NOT NULL DEFAULT 0,
+        reminded_2h   INTEGER NOT NULL DEFAULT 0,
+        created_at    TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS participants (
+        id            TEXT PRIMARY KEY,
+        meeting_id    TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+        email         TEXT NOT NULL,
+        role          TEXT NOT NULL,
+        vote          TEXT,
+        token         TEXT NOT NULL UNIQUE,
+        last_voted_at TEXT
+    )""",
+]
+# columns added after the first version
+MIGRATIONS = [
+    ("meetings", "initiator_name", "TEXT NOT NULL DEFAULT ''"),
+    ("meetings", "notes", "TEXT NOT NULL DEFAULT ''"),
+]
 
 
 def init_db():
     with _conn() as c:
-        c.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS meetings (
-                id            TEXT PRIMARY KEY,
-                ics_uid       TEXT NOT NULL,
-                sequence      INTEGER NOT NULL DEFAULT 0,
-                title         TEXT NOT NULL,
-                start_at      TEXT NOT NULL,
-                end_at        TEXT NOT NULL,
-                where_type    TEXT NOT NULL,      -- video | place | freetext
-                location      TEXT,               -- what goes in the .ics LOCATION
-                meet_url      TEXT,
-                maps_link     TEXT,
-                status        TEXT NOT NULL DEFAULT 'held',  -- held | cancelled
-                cancel_sent_at TEXT,
-                reminded_24h  INTEGER NOT NULL DEFAULT 0,
-                reminded_2h   INTEGER NOT NULL DEFAULT 0,
-                created_at    TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS participants (
-                id            TEXT PRIMARY KEY,
-                meeting_id    TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
-                email         TEXT NOT NULL,
-                role          TEXT NOT NULL,       -- initiator | invitee
-                vote          TEXT,                -- yes | dont_mind | no | NULL(=silence=yes)
-                token         TEXT NOT NULL UNIQUE,
-                last_voted_at TEXT
-            );
-            """
-        )
+        for stmt in SCHEMA:
+            c.execute(stmt)
+        for table, col, decl in MIGRATIONS:
+            if c.pg:
+                c.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {decl}")
+            else:
+                cols = [r["name"] for r in c.all(f"PRAGMA table_info({table})")]
+                if col not in cols:
+                    c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+
+
+def reset_db():
+    """Purge all meetings and participants, invalidating every voting link."""
+    with _conn() as c:
+        c.execute("DELETE FROM participants")
+        c.execute("DELETE FROM meetings")
+    import sys
+    print("[security] reset_db: all meetings and participant tokens purged.", file=sys.stderr)
+    init_db()
 
 
 def create_meeting(*, title, start_at, end_at, where_type, location, meet_url,
-                   maps_link, ics_uid, initiator_email, initiator_vote, invitee_email):
+                   maps_link, ics_uid, initiator_email, initiator_vote, invitee_email,
+                   initiator_name="", notes=""):
     mid = uuid.uuid4().hex
     now = datetime.utcnow().isoformat()
     with _conn() as c:
         c.execute(
             """INSERT INTO meetings (id, ics_uid, sequence, title, start_at, end_at,
-               where_type, location, meet_url, maps_link, status, created_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?, 'held', ?)""",
+               where_type, location, meet_url, maps_link, initiator_name, notes, status, created_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?, 'held', ?)""",
             (mid, ics_uid, 0, title, start_at, end_at, where_type, location,
-             meet_url, maps_link, now),
+             meet_url, maps_link, initiator_name, notes, now),
         )
         for email, role, vote in (
             (initiator_email, "initiator", initiator_vote),
@@ -75,23 +153,21 @@ def create_meeting(*, title, start_at, end_at, where_type, location, meet_url,
 
 def get_meeting(mid):
     with _conn() as c:
-        row = c.execute("SELECT * FROM meetings WHERE id=?", (mid,)).fetchone()
-        return dict(row) if row else None
+        return c.one("SELECT * FROM meetings WHERE id=?", (mid,))
 
 
 def get_participants(mid):
     with _conn() as c:
-        return [dict(r) for r in c.execute(
-            "SELECT * FROM participants WHERE meeting_id=? ORDER BY role DESC", (mid,))]
+        return c.all("SELECT * FROM participants WHERE meeting_id=? ORDER BY role DESC", (mid,))
 
 
 def get_by_token(token):
     with _conn() as c:
-        p = c.execute("SELECT * FROM participants WHERE token=?", (token,)).fetchone()
+        p = c.one("SELECT * FROM participants WHERE token=?", (token,))
         if not p:
             return None, None
-        m = c.execute("SELECT * FROM meetings WHERE id=?", (p["meeting_id"],)).fetchone()
-        return dict(m), dict(p)
+        m = c.one("SELECT * FROM meetings WHERE id=?", (p["meeting_id"],))
+        return m, p
 
 
 def set_vote(participant_id, vote):
@@ -110,12 +186,20 @@ def set_status(mid, status, *, bump_sequence=False, mark_cancel_sent=False):
                       (datetime.utcnow().isoformat(), mid))
 
 
-def mark_reminded(mid, which):
+def claim_reminder(mid, which):
+    """Atomically claim a reminder slot. Returns True only for the caller that
+    flips the flag from 0->1, so overlapping sweeps can't double-send."""
     col = "reminded_24h" if which == "24h" else "reminded_2h"
     with _conn() as c:
-        c.execute(f"UPDATE meetings SET {col}=1 WHERE id=?", (mid,))
+        cur = c.execute(f"UPDATE meetings SET {col}=1 WHERE id=? AND {col}=0", (mid,))
+        return cur.rowcount == 1
 
 
 def held_meetings():
     with _conn() as c:
-        return [dict(r) for r in c.execute("SELECT * FROM meetings WHERE status='held'")]
+        return c.all("SELECT * FROM meetings WHERE status='held'")
+
+
+def mark_reminded(mid, which):
+    """Older name used by the GitHub copy of reminders.py."""
+    claim_reminder(mid, which)
