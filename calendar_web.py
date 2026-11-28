@@ -26,6 +26,7 @@ from zoneinfo import ZoneInfo
 from fastapi import Form
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
+import calendar_ui as ui
 from calmerge import core as calcore
 from calmerge.model import Busy
 
@@ -44,7 +45,6 @@ def _config():
 def register(app, ctx: dict):
     """ctx is app.py's globals(): uses render, store, gate, resolve_where,
     build_ics, SENDER, BASE_URL, ORGANIZER_EMAIL, apply_gate."""
-    render = ctx["render"]
     store = ctx["store"]
 
     # ------------------------------------------------------------ helpers
@@ -74,7 +74,8 @@ def register(app, ctx: dict):
         return pages, cfg["settings"]
 
     def closed():
-        return render("Booking", "<h1>This booking link isn't open</h1>")
+        return HTMLResponse(ui.message_page("Booking", "This booking link isn't open",
+                                            "Check the link you were sent."), status_code=404)
 
     def create_booking(*, booker_name, booker_email, owner_email, owner_name, title,
                        start_utc, minutes, where_type, where_text, zone):
@@ -137,15 +138,6 @@ def register(app, ctx: dict):
                     "it quietly cancels for both.</p></div>")
             sender.send(p["email"], f"{m['title']} with {other}: still keen to meet?", text, **kwargs)
 
-    def links_html():
-        pages, _ = booking_pages()
-        if not pages:
-            return ""
-        items = "".join(f"<li><a href='/book/{html.escape(sl)}'>/book/{html.escape(sl)}</a> "
-                        f"<span class=muted>invites go to {html.escape(p['owner_email'])}</span></li>"
-                        for sl, p in pages.items())
-        return f"<h2 style='font-size:15px;margin:28px 0 6px'>My booking links</h2><ul>{items}</ul>"
-
     # ------------------------------------------------------------ private
     @app.get("/cal/{token}.ics")
     def merged_calendar(token: str):
@@ -167,33 +159,27 @@ def register(app, ctx: dict):
         blocks = sorted((b for b in all_busy() if b.end > now and b.start < now + timedelta(days=days)),
                         key=lambda b: b.start)
         sources = sorted({b.source for b in blocks})
-        palette = ["#1D9E75", "#3B6FD8", "#C2571A", "#8A4FBF", "#B0306A", "#5C7A1E"]
+        palette = ["#0b63f6", "#16a34a", "#ea580c", "#7c3aed", "#db2777", "#0891b2"]
         colour = {s: palette[i % len(palette)] for i, s in enumerate(sources)}
-        rows, last_day = [], None
+        groups = {}
         for b in blocks:
             s, e = b.start.astimezone(zone), b.end.astimezone(zone)
-            day = s.strftime("%A %d %B")
-            if day != last_day:
-                rows.append(f"<h2 style='font-size:15px;margin:22px 0 6px'>{day}</h2>")
-                last_day = day
-            guess = " <span class=muted>(guess)</span>" if b.inferred else ""
-            rows.append(
-                f"<div class=card style='margin-top:6px;padding:10px 12px;border-left:4px solid {colour[b.source]}'>"
-                f"<b>{s:%H:%M}–{e:%H:%M}</b> {html.escape(b.title or 'Busy')}{guess}"
-                f"<div class=muted>{html.escape(b.source)}</div></div>")
-        legend = " ".join(f"<span style='color:{colour[s]}'>●</span> {html.escape(s)}" for s in sources)
+            groups.setdefault(s.strftime("%A %d %B"), []).append(
+                (f"{s:%H:%M}–{e:%H:%M}", b.title or "Busy", b.source, colour[b.source], b.inferred))
         status = ""
         try:
             rep = json.loads((calcore.OUT_DIR / "last_sync.json").read_text())
             bad = [c["name"] for c in rep["calendars"] if c["status"] == "error"]
-            status = f"<p class=muted>Last updated {rep['synced_at'][:16].replace('T', ' ')} UTC"
-            status += (f" · <b style='color:#B0306A'>couldn't read: {html.escape(', '.join(bad))}</b>"
+            status = (f"<p style='color:var(--muted);font-size:13px;margin:0'>Last updated "
+                      f"{rep['synced_at'][:16].replace('T', ' ')} UTC")
+            status += (f" · <span class=warn>couldn't read: {html.escape(', '.join(bad))}</span>"
                        if bad else "") + "</p>"
         except Exception:
             pass
-        body = (f"<h1>All my calendars</h1><p class=muted>Next {days} days · {legend}</p>{status}"
-                + ("".join(rows) or "<p>Nothing booked.</p>") + links_html())
-        return render("All my calendars", body)
+        pages, _ = booking_pages()
+        return HTMLResponse(ui.agenda_page(
+            days=days, legend=[(s, colour[s]) for s in sources], status_html=status,
+            groups=list(groups.items()), links=[(sl, p["owner_email"]) for sl, p in pages.items()]))
 
     # ------------------------------------------------------------ public booking
     @app.get("/book", response_class=HTMLResponse)
@@ -214,27 +200,15 @@ def register(app, ctx: dict):
         length = len if len in lengths else lengths[0]
         zone = ZoneInfo(settings.get("timezone", "Europe/London"))
         slots = calcore.bookable_slots(all_busy(), datetime.now(timezone.utc), booking, settings, length)
-        who = html.escape(booking.get("owner_name", "me"))
-        intro = html.escape(booking.get("intro", ""))
-        picker = " ".join(
-            f"<a class='opt{' sel' if L == length else ''}' href='/book/{slug}?len={L}'>{L} min</a>"
-            for L in lengths)
-        days, out = {}, []
+        by_day = {}
         for t in slots:
-            days.setdefault(t.astimezone(zone).strftime("%A %d %B"), []).append(t)
-        for day, ts in days.items():
-            btns = "".join(
-                f"<a class=opt style='flex:0 0 auto;padding:8px 12px' "
-                f"href='/book/{slug}/slot?start={t.strftime('%Y-%m-%dT%H:%MZ')}&len={length}'>"
-                f"{t.astimezone(zone):%H:%M}</a>" for t in ts)
-            out.append(f"<h2 style='font-size:15px;margin:20px 0 6px'>{day}</h2>"
-                       f"<div class=opts style='flex-wrap:wrap'>{btns}</div>")
-        body = (f"<h1>Book time with {who}</h1>"
-                + (f"<p>{intro}</p>" if intro else "")
-                + f"<p class=muted>Times shown in {html.escape(str(zone))}.</p>"
-                f"<div class=opts>{picker}</div>"
-                + ("".join(out) or "<p>No free times in the next couple of weeks.</p>"))
-        return render(f"Book {who}", body)
+            local = t.astimezone(zone)
+            by_day.setdefault(local.strftime("%Y-%m-%d"), []).append(
+                [local.strftime("%H:%M"),
+                 f"/book/{slug}/slot?start={t.strftime('%Y-%m-%dT%H:%MZ')}&len={length}"])
+        return HTMLResponse(ui.pick_page(
+            slug=slug, owner=booking.get("owner_name", "me"), intro=booking.get("intro", ""),
+            zone=str(zone), lengths=lengths, length=length, slots_by_day=by_day))
 
     @app.get("/book/{slug}/slot", response_class=HTMLResponse)
     def booking_form(slug: str, start: str, len: int = 30):
@@ -243,23 +217,14 @@ def register(app, ctx: dict):
         if not booking:
             return closed()
         zone = ZoneInfo(settings.get("timezone", "Europe/London"))
-        t = datetime.fromisoformat(start.replace("Z", "+00:00"))
-        body = f"""<h1>{t.astimezone(zone):%A %d %B, %H:%M}</h1>
-        <p class=muted>{len} minutes · with {html.escape(booking.get('owner_name', 'me'))}</p>
-        <form method=post action="/book/{html.escape(slug)}">
-          <input type=hidden name=start value="{html.escape(start)}"><input type=hidden name=length value="{len}">
-          <label>Your name</label><input name=name required>
-          <label>Your email</label><input name=email type=email required>
-          <label>What's it about?</label><input name=title placeholder="Intro call" required>
-          <label>Where</label>
-          <select name=where_type><option value=video>Video (Google Meet)</option>
-          <option value=place>A place</option><option value=freetext>Phone / other</option></select>
-          <label>Place or details <span class=muted>(leave blank for video)</span></label>
-          <input name=where_text>
-          <button class=primary type=submit>Book it</button>
-        </form>
-        <p class=muted>It's booked straight away and you'll both get a calendar invite.</p>"""
-        return render("Book", body)
+        try:
+            t = datetime.fromisoformat(start.replace("Z", "+00:00")).astimezone(zone)
+        except ValueError:
+            return closed()
+        when = f"{t:%H:%M}–{t + timedelta(minutes=len):%H:%M}, {t:%A %d %B %Y}"
+        return HTMLResponse(ui.form_page(
+            slug=slug, owner=booking.get("owner_name", "me"), intro=booking.get("intro", ""),
+            zone=str(zone), length=len, start=start, when=when))
 
     @app.post("/book/{slug}", response_class=HTMLResponse)
     def booking_submit(slug: str, start: str = Form(...), length: int = Form(30),
@@ -271,15 +236,27 @@ def register(app, ctx: dict):
             return closed()
         zone = ZoneInfo(settings.get("timezone", "Europe/London"))
         t = datetime.fromisoformat(start.replace("Z", "+00:00")).astimezone(timezone.utc)
+        back = f"/book/{slug}"
         if length not in booking.get("lengths", [30]):
-            return render("Booking", "<h1>That length isn't available</h1>")
+            return HTMLResponse(ui.message_page("Booking", "That length isn't available",
+                                                "Please pick another.", link=back, link_text="Back"))
         # re-check against fresh calendars: the time may have gone since the page loaded
         if t not in calcore.bookable_slots(all_busy(), datetime.now(timezone.utc), booking, settings, length):
-            return render("Taken", f"<h1>Sorry, that time just went</h1>"
-                                   f"<p><a href='/book/{html.escape(slug)}'>Pick another</a></p>")
-        create_booking(booker_name=name.strip(), booker_email=email.strip(),
-                       owner_email=booking["owner_email"], owner_name=booking.get("owner_name", "me"),
-                       title=title.strip(), start_utc=t, minutes=length,
-                       where_type=where_type, where_text=where_text, zone=zone)
-        return render("Booked", f"""<h1>Booked</h1>
-          <p>It's in. Check {html.escape(email)} for the calendar invite.</p>""")
+            return HTMLResponse(ui.message_page("Taken", "Sorry, that time just went",
+                                                "Someone booked it a moment ago.",
+                                                link=back, link_text="Pick another time"))
+        owner = booking.get("owner_name", "me")
+        mid = create_booking(booker_name=name.strip(), booker_email=email.strip(),
+                             owner_email=booking["owner_email"], owner_name=owner,
+                             title=title.strip(), start_utc=t, minutes=length,
+                             where_type=where_type, where_text=where_text, zone=zone)
+        m = store.get_meeting(mid)
+        local = t.astimezone(zone)
+        when = f"{local:%H:%M}–{local + timedelta(minutes=length):%H:%M}, {local:%A %d %B %Y}"
+        summary = ui.done_summary(title=title.strip(), owner=owner, when=when, zone=str(zone),
+                                  where=(m["meet_url"] or m["location"] or "Video call"))
+        return HTMLResponse(ui.message_page(
+            "Booked", "Booked",
+            f"A calendar invite is on its way to {html.escape(email.strip())}.",
+            ok=True, summary=summary + "<p class=note>You'll also get a short <b>Still keen to meet?</b> "
+                                       "email. Your answer stays private.</p>"))
