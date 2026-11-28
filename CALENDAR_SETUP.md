@@ -55,8 +55,10 @@ When the app is running online:
   link never mentions your other emails. Defaults live under `[booking]`, and
   each `[[booking_page]]` can change hours, lengths and so on for its link.
 
-A booking is a normal Warmly meeting: you both get a calendar invite and a
-private Yes / Don't mind / No vote. If either of you says No, it quietly
+A booking is instant and becomes a normal Warmly meeting: you both get a
+calendar invite and a "Still keen to meet?" email with a private
+Yes / Don't mind / No (people who haven't answered get the same nudge a day
+and 2 hours before). If either of you says No, it quietly
 cancels for both and the time reopens on every booking link. Booked meetings
 are also treated as busy, so nobody can double-book you.
 

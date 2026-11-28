@@ -83,6 +83,7 @@ check("/book/work" not in c.get("/book").text, "/book on its own doesn't list th
 check(c.get("/book/nope").text.count("isn't open") == 1, "unknown link is closed")
 r = c.get("/book/work?len=30")
 check(r.status_code == 200 and "Secret board meeting" not in r.text, "booking page hides titles")
+check("keen" not in c.get("/book/work/slot?start=2030-01-01T09:00Z&len=30").text.lower(), "booking form doesn't ask how keen")
 starts = re.findall(r"start=([0-9T:\-]+Z)&amp;len=30|start=([0-9T:\-]+Z)&len=30", r.text)
 starts = [a or b for a, b in starts]
 tomorrow_starts = [s for s in starts if s.startswith(tomorrow.isoformat())]
@@ -99,10 +100,18 @@ check("09:00" in hrs and "12:30" in hrs, "free times around it are offered")
 slot = next(s for s, h in zip(tomorrow_starts, hrs) if h == "09:00")
 emailer.OUTBOX.clear()
 r = c.post("/book/work", data={"start": slot, "length": "30", "name": "Ada", "email": "ada@example.com",
-                          "title": "Intro", "where_type": "video", "vote": "yes"})
+                          "title": "Intro", "where_type": "video"})
 check("Booked" in r.text, "booking succeeds")
 to = sorted(m["to"] for m in emailer.OUTBOX)
 check(to == ["ada@example.com", "owner@example.com"], f"invites to both people: {to}")
+subj = {m["to"]: m["subject"] for m in emailer.OUTBOX}
+check(all("still keen to meet?" in v for v in subj.values()), f"emails ask 'still keen to meet?': {subj}")
+check("with Ada" in subj["owner@example.com"] and "with Romil" in subj["ada@example.com"],
+      "each person's email names the other person")
+body = [m["body"] for m in emailer.OUTBOX if m["to"] == "owner@example.com"][0]
+check("choice=yes" in body and "choice=dont_mind" in body and "choice=no" in body, "email has the 3 options")
+check(all(p["vote"] is None for p in store.get_participants(store.held_meetings()[0]["id"])),
+      "nobody is marked as voted yet")
 
 # Slot now gone, and double-booking refused
 r = c.get("/book/work?len=30")

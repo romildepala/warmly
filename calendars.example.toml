@@ -28,7 +28,6 @@ min_notice_hours    = 12         # no bookings sooner than this
 days_ahead          = 14         # how far ahead people can book
 buffer_min          = 15         # keep this gap around other meetings
 slot_step_min       = 30         # offer starts every 30 min
-ask_booker_keenness = true       # booker privately says "keen" or "either way"
 
 [[booking_page]]
 slug        = "mvrx"
