@@ -138,6 +138,20 @@ def register(app, ctx: dict):
                     "it quietly cancels for both.</p></div>")
             sender.send(p["email"], f"{m['title']} with {other}: still keen to meet?", text, **kwargs)
 
+    # ------------------------------------------------------------ front page
+    # The explainer takes over "/", and the "set up a meeting" form moves to /new.
+    old_home = None
+    for r in list(app.router.routes):
+        if getattr(r, "path", None) == "/" and "GET" in getattr(r, "methods", set()):
+            old_home = r.endpoint
+            app.router.routes.remove(r)
+    if old_home is not None:
+        app.add_api_route("/new", old_home, methods=["GET"], response_class=HTMLResponse)
+
+    @app.get("/", response_class=HTMLResponse)
+    def landing():
+        return HTMLResponse(ui.landing_page())
+
     # ------------------------------------------------------------ private
     @app.get("/cal/{token}.ics")
     def merged_calendar(token: str):

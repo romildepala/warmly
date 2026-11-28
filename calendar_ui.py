@@ -280,3 +280,103 @@ def agenda_page(*, days: int, legend: list, status_html: str, groups: list, link
             f"{status_html}" + ("".join(rows) or "<p class=empty>Nothing booked.</p>") + lk
             + "</div></div></div>")
     return page("All my calendars", body)
+
+
+LANDING_CSS = """
+.land{max-width:1040px;margin:0 auto;padding:0 20px}
+.top{display:flex;align-items:center;justify-content:space-between;padding:22px 0}
+.brand{font-weight:700;letter-spacing:-.01em;display:flex;gap:10px;align-items:center;text-decoration:none}
+.brand i{width:28px;height:28px;border-radius:8px;background:var(--ink);color:#fff;display:grid;place-items:center;font-style:normal;font-size:15px}
+.hero{text-align:center;padding:72px 0 56px}
+.hero .eyebrow{display:inline-block;font-size:13px;font-weight:600;color:var(--accent);background:var(--accent-soft);border-radius:999px;padding:5px 12px;margin-bottom:22px}
+.hero h1{font-size:clamp(34px,6vw,58px);line-height:1.05;letter-spacing:-.03em;margin:0 auto 18px;max-width:760px}
+.hero p{font-size:19px;color:var(--muted);max-width:600px;margin:0 auto 30px}
+.cta{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+.btn.ghost{background:#fff;color:var(--ink);border:1px solid var(--line)}
+.btn.ghost:hover{filter:none;border-color:var(--ink)}
+.cta .btn{margin-top:0}
+.demo{max-width:440px;margin:56px auto 0;background:#fff;border:1px solid var(--line);border-radius:16px;
+box-shadow:0 12px 40px rgba(0,0,0,.07);padding:22px;text-align:left}
+.demo .q{font-weight:700;margin-bottom:4px}
+.demo .w{color:var(--muted);font-size:14px;margin-bottom:16px}
+.demo .row{display:flex;gap:8px}
+.demo .row span{flex:1;height:44px;border:1px solid var(--line);border-radius:10px;display:grid;place-items:center;font-weight:600}
+.demo .row span.on{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+.demo .fine{color:var(--muted);font-size:12px;margin-top:12px}
+section.block{padding:64px 0;border-top:1px solid var(--line)}
+section.block h2{font-size:30px;letter-spacing:-.02em;margin:0 0 10px;text-align:center}
+section.block .sub{color:var(--muted);text-align:center;max-width:560px;margin:0 auto 40px}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.step{background:#fff;border:1px solid var(--line);border-radius:14px;padding:24px}
+.step b.n{display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--ink);color:#fff;font-size:14px;margin-bottom:14px}
+.step h3{margin:0 0 6px;font-size:17px}
+.step p{margin:0;color:var(--muted)}
+.rules{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;max-width:820px;margin:0 auto}
+.rule{display:flex;gap:14px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:18px 20px}
+.rule .tag{flex:0 0 auto;font-size:12px;font-weight:700;border-radius:999px;padding:4px 10px;height:fit-content}
+.tag.on{background:#dcfce7;color:#15803d}.tag.off{background:#fee2e2;color:#b91c1c}
+.rule p{margin:0;color:var(--muted)}.rule b{color:var(--ink)}
+.faq{max-width:720px;margin:0 auto}
+.faq details{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px 20px;margin-bottom:10px}
+.faq summary{font-weight:600;cursor:pointer}
+.faq details p{color:var(--muted);margin:10px 0 0}
+.final{text-align:center;padding:72px 0 40px}
+.final h2{font-size:30px;letter-spacing:-.02em;margin:0 0 20px}
+footer{color:#9ca3af;font-size:13px;text-align:center;padding:30px 0 40px}
+@media (max-width:760px){.steps,.rules{grid-template-columns:1fr}.hero{padding:40px 0 36px}.hero p{font-size:17px}}
+"""
+
+
+def landing_page() -> str:
+    body = f"""<style>{LANDING_CSS}</style><div class=land>
+<header class=top><a class=brand href="/"><i>?</i>Schr&ouml;dinger&rsquo;s Meeting</a>
+<a class="btn ghost" style="height:40px;margin:0;padding:0 18px" href="/new">Set one up</a></header>
+
+<section class=hero>
+ <span class=eyebrow>Both on and off, until you each decide</span>
+ <h1>Meetings that only happen if you both actually want them</h1>
+ <p>Each of you answers privately. If one of you isn&rsquo;t up for it, it quietly cancels for both, and nobody finds out who said no.</p>
+ <div class=cta><a class=btn href="/new">Set up a meeting</a><a class="btn ghost" href="#how">How it works</a></div>
+ <div class=demo>
+  <div class=q>Coffee with Sam: still keen to meet?</div>
+  <div class=w>Tue 1 Dec, 10:00 &middot; Google Meet</div>
+  <div class=row><span class=on>Yes</span><span>Don&rsquo;t mind</span><span>No</span></div>
+  <div class=fine>Private. Sam never sees your answer, only whether it&rsquo;s on.</div>
+ </div>
+</section>
+
+<section class=block id=how>
+ <h2>How it works</h2>
+ <p class=sub>Like the famous cat in the box, the meeting is both on and off until you each look.</p>
+ <div class=steps>
+  <div class=step><b class=n>1</b><h3>Set a time</h3><p>Suggest a meeting, or someone books a slot on your booking link. You both get a normal calendar invite.</p></div>
+  <div class=step><b class=n>2</b><h3>Answer privately</h3><p>You each get one question: <b>still keen to meet?</b> Tap Yes, Don&rsquo;t mind, or No. Nobody sees the other&rsquo;s answer.</p></div>
+  <div class=step><b class=n>3</b><h3>It goes ahead, or quietly doesn&rsquo;t</h3><p>If it&rsquo;s off, you both get the same short &ldquo;cancelled&rdquo; note and the invite disappears. No awkward emails.</p></div>
+ </div>
+</section>
+
+<section class=block>
+ <h2>The rules</h2>
+ <p class=sub>Simple enough to explain in one breath.</p>
+ <div class=rules>
+  <div class=rule><span class="tag on">ON</span><p><b>At least one of you says Yes</b> and nobody says No.</p></div>
+  <div class=rule><span class="tag off">OFF</span><p><b>Anyone says No.</b> One honest no is enough.</p></div>
+  <div class=rule><span class="tag off">OFF</span><p><b>You both say Don&rsquo;t mind.</b> A meeting nobody wants isn&rsquo;t worth having.</p></div>
+  <div class=rule><span class="tag on">ON</span><p><b>No reply counts as Yes.</b> You only need to act if you&rsquo;re not keen.</p></div>
+ </div>
+</section>
+
+<section class=block>
+ <h2>Questions</h2>
+ <div class=faq style="margin-top:30px">
+  <details><summary>Can the other person tell it was me who said no?</summary><p>No. Whoever said no, you both get exactly the same cancellation message.</p></details>
+  <details><summary>Can I change my answer?</summary><p>Yes, any time before the meeting starts. But once it&rsquo;s cancelled it stays cancelled. You can always set up a new one.</p></details>
+  <details><summary>What if I forget to answer?</summary><p>Silence counts as Yes, so nothing gets cancelled by accident. We send a gentle nudge a day before and two hours before.</p></details>
+  <details><summary>Do I need an account?</summary><p>No. Everything happens through the email and calendar invite you already use.</p></details>
+ </div>
+</section>
+
+<section class=final><h2>Only meet when it&rsquo;s mutual.</h2><a class=btn href="/new">Set up a meeting</a></section>
+<footer>Schr&ouml;dinger&rsquo;s Meeting</footer>
+</div>"""
+    return page("Schrödinger’s Meeting", body)
