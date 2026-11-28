@@ -1,0 +1,50 @@
+# Copy this file to calendars.toml and fill it in.
+# calendars.toml is NOT saved to GitHub (it's in .gitignore) because the links are private.
+#
+# Tip: instead of pasting a secret link here, write  url = "env:SOME_NAME"
+# and put  SOME_NAME=https://...  in your .env file.
+
+[settings]
+calendar_name  = "Romil - all calendars"
+timezone       = "Europe/London"
+working_hours  = "09:00-18:00"   # used for free-time search and Calendly guessing
+workdays       = [1, 2, 3, 4, 5] # 1 = Monday ... 7 = Sunday
+days_back      = 1
+days_ahead     = 30
+
+# --- Calendars that sync directly ------------------------------------------
+# Google: Calendar settings > (pick calendar) > "Secret address in iCal format"
+[[calendar]]
+name = "Personal (Gmail)"
+type = "ics"
+url  = "env:ICS_PERSONAL"
+show_titles = false          # true = show real event names in the merged calendar
+
+[[calendar]]
+name = "MVRX"
+type = "ics"
+url  = "env:ICS_MVRX"
+
+# Outlook / Microsoft 365: Settings > Calendar > Shared calendars >
+# Publish a calendar > "Can view when I'm busy" > copy the ICS link
+# [[calendar]]
+# name = "Nordic"
+# type = "ics"
+# url  = "env:ICS_NORDIC"
+
+# --- Client calendars you can't link directly ------------------------------
+# Option 1 (exact): a Calendly account connected to that client calendar.
+# Calendly > Integrations > API & Webhooks > Personal access token
+# [[calendar]]
+# name  = "Silvertree"
+# type  = "calendly_api"
+# token = "env:CALENDLY_TOKEN_SILVERTREE"
+
+# Option 2 (best guess): just a public Calendly booking link. Any time inside
+# working hours that is NOT bookable is treated as busy, shown with a "~".
+# [[calendar]]
+# name = "Nordic"
+# type = "calendly_page"
+# url  = "https://calendly.com/your-name/30min"
+# working_hours = "09:00-17:30"
+# timezone = "Europe/Stockholm"

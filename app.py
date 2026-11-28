@@ -219,3 +219,32 @@ def send_cancel(mid):
 def run_reminders():
     from reminders import sweep
     return {"sent": sweep(SENDER, BASE_URL)}
+
+
+# ---------- merged calendar feed (calmerge) ----------
+# Subscribe to BASE_URL/cal/<CALMERGE_FEED_TOKEN>.ics in Google Calendar
+# ("Other calendars" > "+" > "From URL") to see every calendar in one place.
+@app.get("/cal/{token}.ics")
+def merged_calendar(token: str):
+    import hmac
+    import time as _time
+    from pathlib import Path
+
+    from fastapi.responses import Response
+
+    from calmerge import core as calcore
+
+    expected = os.getenv("CALMERGE_FEED_TOKEN", "")
+    if not expected or not hmac.compare_digest(token, expected):
+        return Response("Not found", status_code=404)
+    feed = calcore.OUT_DIR / "merged.ics"
+    max_age = int(os.getenv("CALMERGE_MAX_AGE_MIN", "30")) * 60
+    stale = not feed.exists() or (_time.time() - feed.stat().st_mtime) > max_age
+    if stale and Path(calcore.DEFAULT_CONFIG).exists():
+        try:
+            calcore.sync(calcore.load_config())
+        except Exception as e:  # serve the last good copy if a refresh fails
+            print(f"calmerge refresh failed: {e}")
+    if not feed.exists():
+        return Response("Calendar not built yet - run: python -m calmerge sync", status_code=503)
+    return Response(feed.read_text(), media_type="text/calendar; charset=utf-8")

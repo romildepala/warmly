@@ -1,3 +1,5 @@
 fastapi
 uvicorn[standard]
 python-multipart
+icalendar>=6
+recurring-ical-events>=3
