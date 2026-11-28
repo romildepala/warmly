@@ -65,12 +65,8 @@ type = "ics"
 url  = "env:ICS_HOTMAIL"
 show_titles = true
 
-# Magic Romil: if it's a Google account, same steps as MVRX above
-[[calendar]]
-name = "Magic Romil"
-type = "ics"
-url  = "env:ICS_MAGIC"
-show_titles = true
+# romil@magicromil.com is another address on the MVRX inbox, so the MVRX
+# calendar above already covers it; only its booking link (/book/magic) differs.
 
 # Gmail (later):
 # [[calendar]]
