@@ -134,6 +134,25 @@ if (os.getenv("EMAIL_BACKEND") == "gmail" and os.getenv("PUBLIC_GMAIL_USER")
     _public_sender = GmailSmtpSender(os.environ["PUBLIC_GMAIL_USER"],
                                      os.environ["PUBLIC_GMAIL_APP_PASSWORD"],
                                      from_addr=PUBLIC_FROM)
+
+
+class _FallbackSender:
+    """Try the public (hi@) mailbox; if Gmail refuses it (for example a wrong
+    app password), send from the owner mailbox instead so nothing is lost."""
+
+    def __init__(self, first, backup):
+        self.first, self.backup = first, backup
+
+    def send(self, *a, **kw):
+        try:
+            return self.first.send(*a, **kw)
+        except Exception as e:  # noqa: BLE001
+            print(f"[email] public sender failed, using owner sender: {e!r}"[:300], flush=True)
+            return self.backup.send(*a, **kw)
+
+
+if _public_sender is not None:
+    _public_sender = _FallbackSender(_public_sender, SENDER)
 SENDER = _RoutingSender(SENDER, _public_sender)
 
 
