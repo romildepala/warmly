@@ -107,6 +107,10 @@ SCHEMA = [
         active        INTEGER NOT NULL DEFAULT 1,
         created_at    TEXT NOT NULL
     )""",
+    """CREATE TABLE IF NOT EXISTS portal_settings (
+        key           TEXT PRIMARY KEY,
+        value         TEXT NOT NULL
+    )""",
 ]
 # columns added after the first version
 MIGRATIONS = [
@@ -237,10 +241,36 @@ def count_created_since(since_iso, email=None, role="initiator"):
 
 
 # ---------- booking links made in the private portal ----------
-def create_link(*, slug, minutes, title, mode="always", days=7, note=""):
-    """mode: 'always', 'once' (closes after one booking) or 'days' (expires)."""
+LINK_NAME_RE = __import__("re").compile(r"^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$")
+RESERVED_NAMES = {"slot", "admin", "api", "book", "embed", "me", "new", "static"}
+
+
+def clean_link_name(name):
+    import re
+    return re.sub(r"-{2,}", "-", re.sub(r"[^a-z0-9-]+", "-", (name or "").strip().lower())).strip("-")
+
+
+def link_name_problem(name):
+    """'' if the name can be used for a new link, else a short reason."""
+    if not LINK_NAME_RE.match(name or ""):
+        return "Use 3 to 40 letters, numbers or dashes"
+    if name in RESERVED_NAMES:
+        return "That name is reserved"
+    with _conn() as c:
+        row = c.one("SELECT active FROM booking_links WHERE code=?", (name,))
+    if row and row["active"]:
+        return "Already taken"
+    return ""
+
+
+def create_link(*, slug, minutes, title, mode="always", days=7, note="", name=""):
+    """mode: 'always', 'once' (closes after one booking) or 'days' (expires).
+    name: optional custom link name (checked with link_name_problem first)."""
     from datetime import timedelta
-    code = secrets.token_urlsafe(6).replace("-", "x").replace("_", "y")
+    code = name or secrets.token_urlsafe(6).replace("-", "x").replace("_", "y").lower()
+    if name:
+        with _conn() as c:  # a removed link's name can be reused
+            c.execute("DELETE FROM booking_links WHERE code=? AND active=0", (name,))
     now = datetime.utcnow()
     expires = (now + timedelta(days=int(days))).isoformat() if mode == "days" else None
     with _conn() as c:
@@ -292,3 +322,15 @@ def upcoming_meetings(limit=20):
             m["people"] = c.all("SELECT email, role, vote FROM participants WHERE meeting_id=?",
                                 (m["id"],))
         return ms
+
+
+def get_settings():
+    with _conn() as c:
+        return {r["key"]: r["value"] for r in c.all("SELECT key, value FROM portal_settings")}
+
+
+def save_settings(values):
+    with _conn() as c:
+        for k, v in values.items():
+            c.execute("DELETE FROM portal_settings WHERE key=?", (k,))
+            c.execute("INSERT INTO portal_settings (key, value) VALUES (?,?)", (k, str(v)))

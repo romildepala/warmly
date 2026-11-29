@@ -368,7 +368,7 @@ def register(app, ctx: dict):
         if kind == "book":
             booking = pages.get(key)
             return (booking, settings, f"/book/{key}", None) if booking else None
-        link = store.get_link(key)
+        link = store.get_link(key) or store.get_link(key.lower())
         if not store.link_open(link) or link["slug"] not in pages:
             return None
         booking = {**pages[link["slug"]], "lengths": [int(link["minutes"])],
@@ -516,7 +516,7 @@ def register(app, ctx: dict):
         return f"/me/{token}/links"
 
     @app.get("/me/{token}/links", response_class=HTMLResponse)
-    def portal(token: str, made: str = ""):
+    def portal(token: str, made: str = "", error: str = "", notice: str = ""):
         if not _token_ok(token):
             return Response("Not found", status_code=404)
         pages, settings = booking_pages()
@@ -545,21 +545,53 @@ def register(app, ctx: dict):
             links.append({**l, "state": state, "open": store.link_open(l)})
         return HTMLResponse(ui.portal_page(
             action=portal_url(token), base_url=ctx["BASE_URL"], pages=pages,
-            links=links, upcoming=upcoming, made=made))
+            links=links, upcoming=upcoming, made=made, error=error[:200],
+            notice="Saved. New links will start from these settings." if notice == "defaults" else "",
+            defaults=store.get_settings()))
 
     @app.post("/me/{token}/links")
     def portal_make(token: str, slug: str = Form(...), minutes: int = Form(30),
                     title: str = Form(""), mode: str = Form("always"), days: int = Form(7),
-                    note: str = Form("")):
+                    note: str = Form(""), name: str = Form(""), remember: str = Form("")):
         if not _token_ok(token):
             return Response("Not found", status_code=404)
         pages, _ = booking_pages()
         if slug not in pages or not (5 <= minutes <= 240) or mode not in ("always", "once", "days"):
             return RedirectResponse(portal_url(token), status_code=303)
+        days = max(1, min(days, 90))
+        if remember:
+            store.save_settings({"slug": slug, "minutes": minutes, "title": title.strip()[:80],
+                                 "mode": mode, "days": days})
+        name = store.clean_link_name(name)
+        if name:
+            why = store.link_name_problem(name)
+            if why:
+                from urllib.parse import quote
+                return RedirectResponse(f"{portal_url(token)}?error={quote(f'/b/{name}: {why}')}",
+                                        status_code=303)
         code = store.create_link(slug=slug, minutes=minutes,
                                  title=title.strip()[:80] or f"{minutes} minute call",
-                                 mode=mode, days=max(1, min(days, 90)), note=note.strip()[:200])
+                                 mode=mode, days=days, note=note.strip()[:200], name=name)
         return RedirectResponse(f"{portal_url(token)}?made={code}", status_code=303)
+
+    @app.get("/me/{token}/links/check")
+    def portal_check(token: str, name: str = ""):
+        if not _token_ok(token):
+            return Response("Not found", status_code=404)
+        clean = store.clean_link_name(name)
+        why = store.link_name_problem(clean) if clean else "Type a name"
+        return {"name": clean, "ok": not why, "reason": why}
+
+    @app.post("/me/{token}/defaults")
+    def portal_defaults(token: str, slug: str = Form(...), minutes: int = Form(30),
+                        title: str = Form(""), mode: str = Form("always"), days: int = Form(7)):
+        if not _token_ok(token):
+            return Response("Not found", status_code=404)
+        pages, _ = booking_pages()
+        if slug in pages and 5 <= minutes <= 240 and mode in ("always", "once", "days"):
+            store.save_settings({"slug": slug, "minutes": minutes, "title": title.strip()[:80],
+                                 "mode": mode, "days": max(1, min(days, 90))})
+        return RedirectResponse(f"{portal_url(token)}?notice=defaults", status_code=303)
 
     @app.post("/me/{token}/links/{code}/off")
     def portal_off(token: str, code: str):

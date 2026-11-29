@@ -521,7 +521,32 @@ PORTAL_CSS = """
 .tagp.on{background:var(--accent-soft);color:var(--accent-ink)}
 .tagp.wait{background:#F6F1E6;color:#7A5A12}
 .side section{margin-bottom:28px}
+.lname{display:flex;align-items:center;border:1px solid var(--field);border-radius:10px;overflow:hidden;background:#fff}
+.lname span{padding:0 4px 0 12px;color:var(--muted);font-size:14px;white-space:nowrap}
+.lname input{border:0;height:42px;padding:0 12px 0 0;min-width:0}
+.lname input:focus{outline:none}
+.lname:focus-within{outline:2px solid var(--accent);outline-offset:-1px}
+.lnmsg{font-size:13px;margin-top:6px;min-height:18px}
+.lnmsg.ok{color:var(--accent-ink)}.lnmsg.bad{color:#B42318}
+.rem{display:flex !important;align-items:center;gap:8px;font-weight:400 !important;font-size:14px !important;margin:22px 0 0 !important;cursor:pointer}
+.rem input{width:16px;height:16px;margin:0}
+.formbtns{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.btn.ghostbtn{background:#fff;color:var(--ink);border:1px solid var(--field)}
+.btn.ghostbtn:hover{background:#fff;border-color:var(--ink)}
+.perr,.pok{border-radius:12px;padding:12px 16px;margin-bottom:16px;font-size:14px;font-weight:500}
+.perr{background:#FDECEA;color:#B42318}.pok{background:var(--accent-soft);color:var(--accent-ink)}
 @media (max-width:900px){.pcols{grid-template-columns:1fr}.two{grid-template-columns:1fr}}
+"""
+
+NAME_JS = """
+(function(){const i=document.getElementById('ln'),m=document.getElementById('lnmsg');let t;
+i.addEventListener('input',()=>{clearTimeout(t);const v=i.value.trim();
+ if(!v){m.textContent='';m.className='lnmsg';return}
+ t=setTimeout(()=>fetch(CHECK+'?name='+encodeURIComponent(v)).then(r=>r.json()).then(d=>{
+  if(i.value.trim()!==v)return;
+  m.className='lnmsg '+(d.ok?'ok':'bad');
+  m.textContent=d.ok?('\u2713 /b/'+d.name+' is free'):(d.name?('/b/'+d.name+': '):'')+d.reason;
+ }),300)});})();
 """
 
 PORTAL_JS = """
@@ -530,21 +555,30 @@ document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>{
 """
 
 
-def portal_page(*, action: str, base_url: str, pages: dict, links: list, upcoming: list, made: str) -> str:
+def portal_page(*, action: str, base_url: str, pages: dict, links: list, upcoming: list, made: str,
+                error: str = "", notice: str = "", defaults=None) -> str:
+    d = defaults or {}
+    d_min = int(d.get("minutes") or 30)
+    d_slug = d.get("slug") or ""
+    d_mode = d.get("mode") or "always"
+    d_days = int(d.get("days") or 7)
+    d_title = d.get("title") or ""
     def theme_for(slug):
         pg = pages.get(slug, {})
         if pg.get("theme"):
             return pg["theme"]
         return "mvrx" if "mvrxlabs.com" in (pg.get("owner_email") or "").lower() else ""
 
-    cal_opts = "".join(f"<option value='{esc(sl)}'>{esc(pg['owner_email'])}</option>"
+    cal_opts = "".join(f"<option value='{esc(sl)}'{' selected' if sl == d_slug else ''}>{esc(pg['owner_email'])}</option>"
                        for sl, pg in pages.items())
-    lens = "".join(f"<label><input type=radio name=minutes value={m}{' checked' if m == 30 else ''}>"
-                   f"<span>{m} min</span></label>" for m in (15, 20, 30, 45, 60, 90))
-    modes = ("<label><input type=radio name=mode value=always checked><span>Always</span></label>"
-             "<label><input type=radio name=mode value=once><span>Once only</span></label>"
-             "<label><input type=radio name=mode value=days><span>For a few days</span></label>"
-             "<input class=days type=number name=days value=7 min=1 max=90 aria-label='How many days'>")
+    choices = sorted({15, 20, 30, 45, 60, 90, d_min})
+    lens = "".join(f"<label><input type=radio name=minutes value={m}{' checked' if m == d_min else ''}>"
+                   f"<span>{m} min</span></label>" for m in choices)
+    def mode(v, label):
+        return (f"<label><input type=radio name=mode value={v}{' checked' if v == d_mode else ''}>"
+                f"<span>{label}</span></label>")
+    modes = (mode("always", "Always") + mode("once", "Once only") + mode("days", "For a few days")
+             + f"<input class=days type=number name=days value={d_days} min=1 max=90 aria-label='How many days'>")
     made_html = ""
     for l in links:
         if l["code"] == made:
@@ -560,11 +594,18 @@ def portal_page(*, action: str, base_url: str, pages: dict, links: list, upcomin
             "<div class=two><div><label class=t for=cal>Which calendar it goes in</label>"
             f"<select id=cal name=slug>{cal_opts}</select></div>"
             "<div><label class=t for=nm>Name they see</label>"
-            "<input id=nm name=title placeholder='Intro call' maxlength=80></div></div>"
+            f"<input id=nm name=title placeholder='Intro call' maxlength=80 value='{esc(d_title)}'></div></div>"
+            "<label class=t for=ln>Link name <span style='font-weight:400;color:var(--muted)'>(optional, leave blank for a random one)</span></label>"
+            f"<div class=lname><span>{esc(base_url.split('://')[-1])}/b/</span>"
+            "<input id=ln name=name maxlength=40 placeholder='coffee-with-sam' autocomplete=off></div>"
+            "<div id=lnmsg class=lnmsg></div>"
             f"<label class=t>Link works</label><div class=chips>{modes}</div>"
             "<label class=t for=nt>Private note to yourself <span style='font-weight:400;color:var(--muted)'>(they never see it)</span></label>"
             "<input id=nt name=note placeholder='e.g. Met at the founders dinner' maxlength=200>"
-            "<button class=btn type=submit>Make link</button></form>")
+            "<label class=rem><input type=checkbox name=remember value=1> Also save these as my defaults</label>"
+            "<div class=formbtns><button class=btn type=submit>Make link</button>"
+            f"<button class='btn ghostbtn' type=submit formaction='{esc(action.rsplit('/links', 1)[0])}/defaults' formnovalidate>"
+            "Just save as defaults</button></div></form>")
 
     std = []
     for sl, pg in pages.items():
@@ -602,5 +643,8 @@ def portal_page(*, action: str, base_url: str, pages: dict, links: list, upcomin
     body = (f"<style>{PORTAL_CSS}</style><div class=shell><div class=portal>"
             "<div class=ptop><div><h1>Your booking links</h1>"
             "<p>Private to you. Make a link with the length you want, or copy the code for a website.</p></div></div>"
-            f"{made_html}<div class=pcols>{form}{side}</div>{FOOT}</div></div>")
-    return page("Your booking links", body, script=PORTAL_JS)
+            + (f"<div class=perr>{esc(error)}</div>" if error else "")
+            + (f"<div class=pok>{esc(notice)}</div>" if notice else "")
+            + f"{made_html}<div class=pcols>{form}{side}</div>{FOOT}</div></div>")
+    js = PORTAL_JS + "const CHECK=" + json.dumps(action + "/check") + ";" + NAME_JS
+    return page("Your booking links", body, script=js)

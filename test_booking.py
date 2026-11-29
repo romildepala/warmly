@@ -174,4 +174,22 @@ check(f"/b/{code}" not in c.get("/me/tok-abc/links").text, "a link can be remove
 check("parent.postMessage" not in c.get("/book/work").text, "normal page has no embed script")
 check("iframe" in c.get("/embed.js").text, "embed script is served")
 
+# Custom link names and saved defaults
+check(c.get("/me/tok-abc/links/check?name=Coffee with Sam").json() == {"name": "coffee-with-sam", "ok": True, "reason": ""}, "name check cleans and accepts a free name")
+r = c.post("/me/tok-abc/links", data={"slug": "work", "minutes": "20", "title": "Coffee", "mode": "always",
+                                      "name": "Coffee with Sam"}, follow_redirects=False)
+check(r.headers["location"].endswith("made=coffee-with-sam"), "custom link name is used")
+check("Coffee" in c.get("/b/coffee-with-sam").text and "len=20" in c.get("/b/Coffee-With-Sam").text, "custom link opens (any capitals)")
+check(c.get("/me/tok-abc/links/check?name=coffee-with-sam").json()["reason"] == "Already taken", "a taken name is refused")
+r = c.post("/me/tok-abc/links", data={"slug": "work", "minutes": "20", "name": "coffee-with-sam"})
+check("Already taken" in r.text, "making a link with a taken name shows why")
+check(not c.get("/me/tok-abc/links/check?name=ab").json()["ok"], "too-short name refused")
+c.post("/me/tok-abc/links/coffee-with-sam/off")
+check(c.get("/me/tok-abc/links/check?name=coffee-with-sam").json()["ok"], "a removed link's name is free again")
+r = c.post("/me/tok-abc/defaults", data={"slug": "magic", "minutes": "45", "title": "Quick hello", "mode": "once", "days": "3"})
+check("Saved." in r.text and "value=45 checked" in r.text and "value='magic' selected" in r.text
+      and "value=once checked" in r.text and "Quick hello" in r.text, "defaults are saved and pre-filled")
+c.post("/me/tok-abc/links", data={"slug": "work", "minutes": "60", "mode": "always", "remember": "1"})
+check("value=60 checked" in c.get("/me/tok-abc/links").text, "'also save as defaults' works")
+
 print("\nALL BOOKING CHECKS PASSED")
