@@ -159,4 +159,8 @@ check("/login" in c.get("/").text, "home page has sign-in")
 c.post("/logout")
 check(c.get("/app", follow_redirects=False).headers["location"] == "/login", "sign out works")
 
+r = c.get("/googlea11364baadeafab1.html")
+check(r.status_code == 200 and r.text == "google-site-verification: googlea11364baadeafab1.html", "Google site file served")
+check(c.get("/googlenope.html").status_code == 404, "other .html names 404")
+
 print("\nALL ACCOUNT CHECKS PASSED")

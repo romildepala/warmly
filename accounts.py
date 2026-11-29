@@ -234,6 +234,18 @@ def register(app, ctx):
                 f"<button type=button class='sbtn go' data-copy='{esc(url)}'>Copy</button></div>")
 
     # ------------------------------------------------------------ public pages: privacy/terms
+    # Google Search Console ownership files (proves we own the site, needed for
+    # Google sign-in branding). Extra names can be added via GOOGLE_SITE_FILES.
+    site_files = {"googlea11364baadeafab1.html"} | {
+        f.strip() for f in os.getenv("GOOGLE_SITE_FILES", "").split(",") if f.strip()}
+
+    @app.get("/{fname}.html")
+    def google_site_file(fname: str):
+        name = fname + ".html"
+        if name not in site_files:
+            return Response("Not found", status_code=404, media_type="text/plain")
+        return Response(f"google-site-verification: {name}", media_type="text/html")
+
     @app.get("/privacy", response_class=HTMLResponse)
     def privacy():
         return card("Privacy", ui_privacy(), narrow=False)
