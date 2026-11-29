@@ -20,76 +20,95 @@ ICON = {
 }
 
 CSS = """
-:root{--ink:#111827;--muted:#6b7280;--line:#e5e7eb;--soft:#f3f4f6;--bg:#f7f7f8;
---accent:#0b63f6;--accent-soft:#e8f0ff;--ok:#16a34a}
+:root{--ink:#111111;--muted:#6B6B66;--line:#E5E5E1;--soft:#F1F1EE;--bg:#F6F6F4;--field:#DADAD5;
+--accent:#0F7B5F;--accent-hover:#0A5C47;--accent-soft:#EEF5F1;--accent-soft2:#DDEDE5;--accent-ink:#0A5C47;
+--note:#F1F7F4;--note-ink:#3D4A44;--sel:#111111;--ok:#0F7B5F;--font:Inter}
+body.mvrx{--ink:#1a1a1a;--muted:#6B6B76;--line:#ECECF0;--soft:#F4F4F7;--bg:#FAFAFB;--field:#DCDCE3;
+--accent:#5A29CE;--accent-hover:#4A1FB8;--accent-soft:#F4EFFE;--accent-soft2:#E8DEFC;--accent-ink:#4A1FB8;
+--note:#F4EFFE;--note-ink:#3B1E8F;--sel:#5A29CE;--ok:#5A29CE;--font:'Plus Jakarta Sans'}
+body.embed{background:transparent}
+body.embed .shell{padding:0;min-height:0}
+body.embed .card{box-shadow:none}
+body.embed .foot{display:none}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--ink);
-font:15px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+font:15px/1.5 var(--font),Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
 a{color:inherit}
 .shell{min-height:100vh;display:flex;align-items:flex-start;justify-content:center;padding:48px 16px}
-.card{background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 1px 2px rgba(0,0,0,.04),0 12px 32px rgba(0,0,0,.06);
+.card{background:#fff;border:1px solid var(--line);border-radius:16px;box-shadow:0 1px 2px rgba(0,0,0,.03),0 16px 40px rgba(0,0,0,.05);
 display:flex;width:100%;max-width:1020px;min-height:560px;overflow:hidden}
 .card.narrow{max-width:520px;min-height:0;flex-direction:column;padding:40px 36px;text-align:center;align-items:center}
-.info{flex:0 0 300px;padding:28px 28px;border-right:1px solid var(--line)}
-.main{flex:1;padding:28px 32px;min-width:0}
-.avatar{width:44px;height:44px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;font-weight:600;font-size:18px}
+.info{flex:0 0 300px;padding:32px 28px;border-right:1px solid var(--line);display:flex;flex-direction:column}
+.main{flex:1;padding:32px 32px;min-width:0}
+.avatar{width:44px;height:44px;border-radius:50%;background:var(--sel);color:#fff;display:grid;place-items:center;font-weight:600;font-size:18px}
 .owner{color:var(--muted);font-weight:500;margin-top:14px}
-h1{font-size:24px;line-height:1.25;margin:4px 0 18px;font-weight:700;letter-spacing:-.01em}
-h2{font-size:18px;margin:0 0 20px;font-weight:700}
+h1{font-size:24px;line-height:1.2;margin:4px 0 20px;font-weight:600;letter-spacing:-.02em}
+h2{font-size:17px;margin:0 0 20px;font-weight:600}
 .meta{list-style:none;padding:0;margin:0 0 22px}
-.meta li{display:flex;gap:10px;align-items:flex-start;color:var(--muted);font-weight:500;margin:10px 0}
+.meta li{display:flex;gap:10px;align-items:flex-start;color:#3D3D3A;font-size:14px;margin:12px 0}
+.meta li svg{color:var(--muted)}
+.meta li.when{color:var(--ink);font-weight:500}
+.meta li.when svg{color:var(--accent)}
+.keen{margin-top:auto;background:var(--note);border-radius:12px;padding:14px 16px;font-size:13px;line-height:1.5;color:var(--note-ink)}
+.keen b{display:block;color:var(--accent-ink);font-weight:600;margin-bottom:4px}
 svg{width:20px;height:20px;flex:0 0 20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .lens{display:flex;gap:8px;flex-wrap:wrap}
-.pill{border:1px solid var(--line);border-radius:999px;padding:6px 14px;text-decoration:none;font-weight:600;font-size:14px}
+.pill{border:1px solid var(--field);border-radius:10px;padding:7px 14px;text-decoration:none;font-weight:500;font-size:14px}
 .pill:hover{border-color:var(--ink)}
-.pill.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.pill.on{background:var(--sel);color:#fff;border-color:var(--sel)}
 .pickwrap{display:flex;gap:28px}
-.cal{flex:1;min-width:0;max-width:420px}
-.calhead{display:flex;align-items:center;justify-content:center;gap:18px;margin-bottom:14px;font-weight:600}
-.nav{border:0;background:var(--accent-soft);color:var(--accent);width:34px;height:34px;border-radius:50%;cursor:pointer;display:grid;place-items:center}
-.nav:disabled{background:transparent;color:#cbd5e1;cursor:default}
+.cal{flex:1;min-width:0;max-width:460px}
+.calhead{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:16px;font-weight:600;font-size:17px}
+.calhead span{order:-1}
+.calhead .navs{display:flex;gap:6px}
+.nav{border:1px solid var(--line);background:#fff;color:var(--ink);width:36px;height:36px;border-radius:10px;cursor:pointer;display:grid;place-items:center}
+.nav svg{width:16px;height:16px;flex-basis:16px}
+.nav:hover{border-color:var(--ink)}
+.nav:disabled{color:#C9C9C4;border-color:var(--soft);cursor:default}
 .grid{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;text-align:center}
-.dow{font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;padding:4px 0}
-.day{aspect-ratio:1;max-width:48px;width:100%;margin:auto;border-radius:50%;border:0;background:none;font:inherit;color:#9ca3af;display:grid;place-items:center}
-.day.open{background:var(--accent-soft);color:var(--accent);font-weight:700;cursor:pointer}
-.day.open:hover{background:#d6e4ff}
-.day.sel{background:var(--accent);color:#fff}
+.dow{font-size:12px;font-weight:500;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;padding:4px 0}
+.day{height:52px;width:100%;border-radius:12px;border:0;background:none;font:inherit;color:#B4B4AE;display:grid;place-items:center}
+.day.open{background:var(--accent-soft);color:var(--accent-ink);font-weight:600;cursor:pointer}
+.day.open:hover{background:var(--accent-soft2)}
+.day.sel,.day.sel:hover{background:var(--sel);color:#fff}
 .day.today{position:relative}
 .day.today:after{content:"";position:absolute;bottom:6px;width:4px;height:4px;border-radius:50%;background:currentColor}
 .tz{margin-top:22px;color:var(--muted);font-size:13px;display:flex;gap:8px;align-items:center}
 .tz svg{width:16px;height:16px;flex-basis:16px}
-.times{flex:0 0 220px;max-height:440px;overflow-y:auto;padding-right:4px}
+.times{flex:0 0 220px;max-height:460px;overflow-y:auto;padding:0 4px 0 24px;border-left:1px solid var(--line)}
 .times h3{font-size:15px;font-weight:600;margin:6px 0 16px}
 .slot{display:flex;gap:8px;margin-bottom:10px}
-.slot button,.slot a{flex:1;height:48px;border-radius:8px;font:inherit;font-weight:700;display:grid;place-items:center;text-decoration:none;cursor:pointer}
-.slot button{border:1px solid #b9cffb;background:#fff;color:var(--accent);transition:border-color .1s}
-.slot button:hover{border:2px solid var(--accent)}
-.slot.sel button{background:#4b5563;border-color:#4b5563;color:#fff}
-.slot a{display:none;background:var(--accent);color:#fff}
+.slot button,.slot a{flex:1;height:44px;border-radius:10px;font:inherit;font-weight:500;display:grid;place-items:center;text-decoration:none;cursor:pointer}
+.slot button{border:1px solid var(--field);background:#fff;color:var(--ink);transition:border-color .1s}
+.slot button:hover{border-color:var(--ink)}
+.slot.sel button{background:#3D3D3A;border-color:#3D3D3A;color:#fff}
+.slot a{display:none;background:var(--accent);color:#fff;font-weight:600}
+.slot a:hover{background:var(--accent-hover)}
 .slot.sel a{display:grid}
 .empty{color:var(--muted);padding:40px 0}
-.back{display:inline-grid;place-items:center;width:40px;height:40px;border-radius:50%;border:1px solid var(--line);color:var(--accent);margin-bottom:18px}
-.back:hover{background:var(--accent-soft)}
+.back{display:inline-flex;align-items:center;gap:6px;color:var(--accent);font-weight:500;font-size:14px;text-decoration:none;margin-bottom:18px}
+.back svg{width:16px;height:16px;flex-basis:16px}
+.back:hover{color:var(--accent-hover)}
 form{max-width:440px}
-label{display:block;font-weight:600;font-size:14px;margin:18px 0 6px}
-input,select,textarea{width:100%;height:44px;border:1px solid #d1d5db;border-radius:8px;padding:0 12px;font:inherit;background:#fff;color:var(--ink)}
+label{display:block;font-weight:500;font-size:13px;color:#3D3D3A;margin:18px 0 6px}
+input,select,textarea{width:100%;height:44px;border:1px solid var(--field);border-radius:10px;padding:0 12px;font:inherit;background:#fff;color:var(--ink)}
 input:focus,select:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:transparent}
 .seg{display:flex;gap:8px;flex-wrap:wrap}
-.seg label{margin:0;flex:1;min-width:110px;border:1px solid #d1d5db;border-radius:8px;height:44px;display:flex;align-items:center;justify-content:center;gap:6px;font-weight:500;cursor:pointer}
+.seg label{margin:0;flex:1;min-width:110px;border:1px solid var(--field);border-radius:10px;color:var(--ink);height:44px;display:flex;align-items:center;justify-content:center;gap:6px;font-weight:500;cursor:pointer}
 .seg input{display:none}
-.seg label:has(input:checked){border-color:var(--accent);background:var(--accent-soft);color:var(--accent);font-weight:600}
-.btn{display:inline-flex;align-items:center;justify-content:center;height:46px;padding:0 26px;margin-top:26px;border:0;border-radius:999px;background:var(--accent);color:#fff;font:inherit;font-weight:700;cursor:pointer;text-decoration:none}
-.btn:hover{filter:brightness(.95)}
+.seg label:has(input:checked){border-color:var(--sel);background:var(--sel);color:#fff;font-weight:500}
+.btn{display:inline-flex;align-items:center;justify-content:center;height:48px;padding:0 28px;margin-top:26px;border:0;border-radius:12px;background:var(--accent);color:#fff;font:inherit;font-weight:600;cursor:pointer;text-decoration:none}
+.btn:hover{background:var(--accent-hover)}
 .btn:disabled{opacity:.75;cursor:wait}
 .spin{width:15px;height:15px;margin-right:10px;border:2px solid rgba(255,255,255,.45);border-top-color:#fff;border-radius:50%;animation:sp .7s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
 .note{color:var(--muted);font-size:13px;margin-top:14px}
-.okmark{width:56px;height:56px;border-radius:50%;background:#dcfce7;color:var(--ok);display:grid;place-items:center;margin-bottom:16px}
+.okmark{width:56px;height:56px;border-radius:50%;background:var(--accent-soft);color:var(--ok);display:grid;place-items:center;margin-bottom:16px}
 .okmark svg{width:28px;height:28px;flex-basis:28px;stroke-width:2.4}
 .summary{border:1px solid var(--line);border-radius:10px;padding:16px 18px;text-align:left;width:100%;margin:18px 0 6px}
 .summary .meta{margin:0}
 .summary b{color:var(--ink)}
-.foot{color:#9ca3af;font-size:12px;text-align:center;margin-top:18px}
+.foot{color:var(--muted);font-size:12px;text-align:center;margin-top:20px}
 /* private agenda */
 .agenda{width:100%;max-width:760px}
 .agenda .card{flex-direction:column;min-height:0;padding:28px 32px}
@@ -109,7 +128,8 @@ input:focus,select:focus{outline:2px solid var(--accent);outline-offset:-1px;bor
  .main{padding:22px 20px}
  .pickwrap{flex-direction:column}
  .cal{max-width:none}
- .times{flex:none;max-height:none}
+ .times{flex:none;max-height:none;border-left:0;padding:0}
+ .day{height:42px}
  .shell{padding:16px 12px}
  .agenda .card{padding:22px 18px}
  .ev .t{flex-basis:92px}
@@ -177,65 +197,109 @@ def esc(s) -> str:
     return html.escape(str(s or ""))
 
 
-def page(title: str, body: str, *, script: str = "") -> str:
+EMBED_JS = """
+(function(){if(window.parent===window)return;let last=0;
+function send(){const h=document.documentElement.scrollHeight;if(h!==last){last=h;
+ parent.postMessage({schrodinger:'height',height:h},'*')}}
+new ResizeObserver(send).observe(document.body);window.addEventListener('load',send);send();})();
+"""
+
+FOOT = "<div class=foot>Schr&ouml;dinger&rsquo;s Meeting &middot; a meeting that only happens if you both want it</div>"
+
+
+def look_query(look) -> str:
+    """Extra query string that keeps the theme / embed mode on the next page."""
+    look = look or {}
+    q = ""
+    if look.get("embed"):
+        q += "&embed=1"
+    if look.get("theme"):
+        q += "&theme=" + look["theme"]
+    return q
+
+
+def look_inputs(look) -> str:
+    look = look or {}
+    out = ""
+    if look.get("embed"):
+        out += "<input type=hidden name=embed value=1>"
+    if look.get("theme"):
+        out += f"<input type=hidden name=theme value='{esc(look['theme'])}'>"
+    return out
+
+
+def page(title: str, body: str, *, script: str = "", look=None) -> str:
+    look = look or {}
+    classes = " ".join(c for c in (look.get("theme", ""), "embed" if look.get("embed") else "") if c)
+    font = ("family=Plus+Jakarta+Sans:wght@400;500;600;700" if look.get("theme") == "mvrx"
+            else "family=Inter:wght@400;500;600;700")
+    scripts = script + (EMBED_JS if look.get("embed") else "")
     return ("<!doctype html><html lang=en><head><meta charset=utf-8>"
             "<meta name=viewport content='width=device-width,initial-scale=1'>"
             f"<title>{esc(title)}</title>"
             "<link rel=preconnect href=https://fonts.googleapis.com>"
-            "<link href='https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap' rel=stylesheet>"
-            f"<style>{CSS}</style></head><body>{body}"
-            + (f"<script>{script}</script>" if script else "")
+            f"<link href='https://fonts.googleapis.com/css2?{font}&display=swap' rel=stylesheet>"
+            f"<style>{CSS}</style></head><body class='{classes}'>{body}"
+            + (f"<script>{scripts}</script>" if scripts else "")
             + "</body></html>")
 
 
-def info_panel(owner: str, intro: str, length: int, zone: str, extra: str = "", lengths_html: str = "") -> str:
+def info_panel(owner: str, intro: str, length: int, zone: str, extra: str = "", lengths_html: str = "",
+               title: str = "") -> str:
     initial = esc((owner or "?")[:1].upper())
     return (f"<aside class=info><div class=avatar>{initial}</div>"
             f"<div class=owner>{esc(owner)}{(' · ' + esc(intro)) if intro else ''}</div>"
-            f"<h1>{length} minute meeting</h1>"
+            f"<h1>{esc(title) if title else f'{length} minute meeting'}</h1>"
             "<ul class=meta>"
-            f"<li>{ICON['clock']}{length} min</li>"
-            f"<li>{ICON['video']}Video call, or a place you choose</li>"
             f"{extra}"
+            f"<li>{ICON['clock']}{length} minutes</li>"
+            f"<li>{ICON['video']}Video call, or a place you choose</li>"
             f"<li>{ICON['globe']}{esc(zone)}</li>"
-            "</ul>" + lengths_html + "</aside>")
+            "</ul>" + lengths_html
+            + "<div class=keen><b>Only if you&rsquo;re both keen</b>After booking, you each answer privately. "
+              "If either of you says no, it quietly cancels for both.</div></aside>")
 
 
-def pick_page(*, slug: str, owner: str, intro: str, zone: str, lengths: list, length: int,
-              slots_by_day: dict) -> str:
+def pick_page(*, base: str, owner: str, intro: str, zone: str, lengths: list, length: int,
+              slots_by_day: dict, title: str = "", look=None) -> str:
+    q = look_query(look)
     lens = ""
     if len(lengths) > 1:
         lens = "<div class=lens>" + "".join(
-            f"<a class='pill{' on' if L == length else ''}' href='/book/{esc(slug)}?len={L}'>{L} min</a>"
+            f"<a class='pill{' on' if L == length else ''}' href='{esc(base)}?len={L}{q}'>{L} min</a>"
             for L in lengths) + "</div>"
     data = json.dumps(slots_by_day).replace("</", "<\\/")
     body = (
-        "<div class=shell><div class=card>"
-        + info_panel(owner, intro, length, zone, lengths_html=lens)
-        + "<section class=main><h2>Select a date &amp; time</h2><div class=pickwrap>"
-        "<div class=cal><div class=calhead>"
+        "<div class=shell><div style='width:100%;max-width:1040px'><div class=card>"
+        + info_panel(owner, intro, length, zone, lengths_html=lens, title=title)
+        + "<section class=main><div class=pickwrap>"
+        "<div class=cal><div class=calhead><span id=month></span><div class=navs>"
         f"<button class=nav id=prev aria-label='Previous month'>{ICON['left']}</button>"
-        "<span id=month></span>"
-        f"<button class=nav id=next aria-label='Next month'>{ICON['right']}</button></div>"
+        f"<button class=nav id=next aria-label='Next month'>{ICON['right']}</button></div></div>"
         "<div class=grid id=grid></div>"
         f"<div class=tz>{ICON['globe']}Times are in {esc(zone)}</div></div>"
-        "<div class=times id=times></div></div></section></div></div>"
+        "<div class=times id=times></div></div></section></div>" + FOOT + "</div></div>"
         f"<script type=application/json id=slots>{data}</script>")
-    return page(f"Book {owner}", body, script=PICK_JS)
+    return page(f"Book {owner}", body, script=PICK_JS, look=look)
 
 
-def form_page(*, slug: str, owner: str, intro: str, zone: str, length: int, start: str, when: str) -> str:
-    extra = f"<li>{ICON['cal']}<b>{esc(when)}</b></li>"
+def form_page(*, base: str, owner: str, intro: str, zone: str, length: int, start: str, when: str,
+              title: str = "", look=None) -> str:
+    q = look_query(look)
+    extra = f"<li class=when>{ICON['cal']}{esc(when)}</li>"
+    about = (f"<input type=hidden name=title value='{esc(title)}'>" if title else
+             "<label for=t>What's it about?</label><input id=t name=title placeholder='Intro call' required>")
     body = (
-        "<div class=shell><div class=card>"
-        + info_panel(owner, intro, length, zone, extra=extra)
-        + f"<section class=main><a class=back href='/book/{esc(slug)}?len={length}' aria-label=Back>{ICON['back']}</a>"
-        "<h2>Enter details</h2>"
-        f"<form method=post action='/book/{esc(slug)}'>"
+        "<div class=shell><div style='width:100%;max-width:1040px'><div class=card>"
+        + info_panel(owner, intro, length, zone, extra=extra, title=title)
+        + f"<section class=main><a class=back href='{esc(base)}?len={length}{q}'>{ICON['back']}Pick another time</a>"
+        "<h2>Your details</h2>"
+        f"<form method=post action='{esc(base)}'>"
         f"<input type=hidden name=start value='{esc(start)}'><input type=hidden name=length value='{length}'>"
-        "<label for=n>Name</label><input id=n name=name autocomplete=name required>"
+        + look_inputs(look) +
+        "<label for=n>Your name</label><input id=n name=name autocomplete=name required>"
         "<label for=e>Email</label><input id=e name=email type=email autocomplete=email required>"
-        "<label for=t>What's it about?</label><input id=t name=title placeholder='Intro call' required>"
+        + about +
         "<label>Where</label><div class=seg>"
         "<label><input type=radio name=where_type value=video checked>Video call</label>"
         "<label><input type=radio name=where_type value=place>In person</label>"
@@ -243,18 +307,19 @@ def form_page(*, slug: str, owner: str, intro: str, zone: str, length: int, star
         "<div id=wherebox style='display:none'><label id=wherelabel for=w>Where should we meet?</label>"
         "<input id=w name=where_text></div>"
         "<button class=btn type=submit id=go>Schedule meeting</button>"
-        "<p class=note>It's booked straight away. You'll both get a calendar invite.</p>"
-        "</form></section></div></div>")
-    return page("Enter details", body, script=WHERE_JS)
+        "<p class=note>You'll both get a calendar invite and a private "
+        "&ldquo;Still keen?&rdquo; link. Nobody sees the other&rsquo;s answer.</p>"
+        "</form></section></div>" + FOOT + "</div></div>")
+    return page("Your details", body, script=WHERE_JS, look=look)
 
 
 def message_page(title: str, heading: str, text: str, *, ok: bool = False, summary: str = "",
-                 link: str = "", link_text: str = "") -> str:
+                 link: str = "", link_text: str = "", look=None) -> str:
     mark = f"<div class=okmark>{ICON['check']}</div>" if ok else ""
     btn = f"<a class=btn href='{esc(link)}'>{esc(link_text)}</a>" if link else ""
     body = (f"<div class=shell><div class='card narrow'>{mark}<h1>{html.escape(heading, quote=False)}</h1>"
             f"<p style='color:var(--muted);margin:0'>{text}</p>{summary}{btn}</div></div>")
-    return page(title, body)
+    return page(title, body, look=look)
 
 
 def done_summary(*, title: str, owner: str, when: str, zone: str, where: str) -> str:
@@ -265,7 +330,7 @@ def done_summary(*, title: str, owner: str, when: str, zone: str, where: str) ->
             f"<li>{ICON['globe']}{esc(zone)}</li></ul></div>")
 
 
-def agenda_page(*, days: int, legend: list, status_html: str, groups: list, links: list) -> str:
+def agenda_page(*, days: int, legend: list, status_html: str, groups: list, links: list, portal: str = "") -> str:
     """legend: [(name, colour)]; groups: [(day_label, [(times, title, source, colour, guess)])];
     links: [(slug, email)]"""
     leg = "".join(f"<span><i class=dot style='background:{c}'></i>{esc(n)}</span>" for n, c in legend)
@@ -280,6 +345,7 @@ def agenda_page(*, days: int, legend: list, status_html: str, groups: list, link
     lk = ""
     if links:
         lk = ("<div class=links><h2 style='font-size:15px;margin:0 0 6px'>My booking links</h2>"
+              + (f"<div><a href='{esc(portal)}'>Make a link with a chosen length &rarr;</a></div>" if portal else "")
               + "".join(f"<div><a href='/book/{esc(s)}'>/book/{esc(s)}</a> "
                         f"<span style='color:var(--muted);font-size:14px'>invites go to {esc(e)}</span></div>"
                         for s, e in links) + "</div>")
@@ -388,3 +454,153 @@ def landing_page() -> str:
 <footer>Schr&ouml;dinger&rsquo;s Meeting</footer>
 </div>"""
     return page("Schrödinger’s Meeting", body)
+
+
+# ---------------------------------------------------------------- embed
+# Paste on any website:
+#   <script src="https://schrodingersmeeting.com/embed.js" data-link="/book/mvrx" data-theme="mvrx"></script>
+EMBED_LOADER = """(function(){
+var s=document.currentScript;if(!s)return;
+var origin=new URL(s.src).origin;
+var u=new URL(s.getAttribute('data-link')||'/book',origin);
+u.searchParams.set('embed','1');
+var th=s.getAttribute('data-theme');if(th)u.searchParams.set('theme',th);
+var f=document.createElement('iframe');
+f.src=u.href;f.title='Book a time';
+f.style.cssText='width:100%;border:0;display:block;min-height:640px;background:transparent;color-scheme:light';
+s.parentNode.insertBefore(f,s);
+window.addEventListener('message',function(e){
+ if(e.origin!==origin||e.source!==f.contentWindow)return;
+ var d=e.data;if(d&&d.schrodinger==='height'){f.style.minHeight='0';f.style.height=d.height+'px';}
+});
+})();
+"""
+
+
+def embed_code(base_url: str, path: str, theme: str = "") -> str:
+    t = f' data-theme="{theme}"' if theme else ""
+    return f'<script src="{base_url}/embed.js" data-link="{path}"{t}></script>'
+
+
+PORTAL_CSS = """
+.portal{width:100%;max-width:1120px}
+.ptop{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:24px;gap:16px;flex-wrap:wrap}
+.ptop h1{margin:0}
+.ptop p{margin:4px 0 0;color:var(--muted);font-size:14px}
+.pcols{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:28px;align-items:start}
+.panel{background:#fff;border:1px solid var(--line);border-radius:16px;padding:24px;max-width:none;min-width:0}
+.side{min-width:0}
+.panel h2{margin:0 0 4px}
+.panel label.t{display:block;font-weight:600;font-size:13px;color:#3D3D3A;margin:22px 0 8px}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chips label{margin:0;cursor:pointer;position:relative}
+.chips input[type=radio]{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px;left:0;top:0}
+.chips span{display:inline-flex;align-items:center;height:40px;padding:0 16px;border:1px solid var(--field);border-radius:10px;font-size:14px;font-weight:500;color:var(--ink)}
+.chips input:checked+span{background:var(--sel);border-color:var(--sel);color:#fff}
+.chips input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.two label.t{margin-top:22px}
+.days{width:70px;display:inline-block;height:40px;margin-left:8px}
+.made{border:2px solid var(--accent);background:var(--accent-soft);border-radius:16px;padding:18px 20px;margin-bottom:20px}
+.made b{color:var(--accent-ink)}
+.copyrow{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.copyrow code{flex:1;min-width:220px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:11px 12px;font-size:13px;overflow-x:auto;white-space:nowrap}
+.sbtn{height:42px;padding:0 16px;border-radius:10px;border:1px solid var(--field);background:#fff;font:inherit;font-size:14px;font-weight:500;cursor:pointer;color:var(--ink)}
+.sbtn:hover{border-color:var(--ink)}
+.sbtn.go{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.side h3{font-size:15px;margin:0 0 12px;font-weight:600}
+.side h3+.item,.side .item+.item{margin-top:10px}
+.item{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.item .row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.item .who{font-weight:600;font-size:14px}
+.item .sub{color:var(--muted);font-size:13px;margin-top:4px}
+.item .acts{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+.item .acts .sbtn{height:32px;padding:0 10px;font-size:13px}
+.item.dim{opacity:.55}
+.tagp{font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;background:var(--soft);color:#3D3D3A;white-space:nowrap}
+.tagp.on{background:var(--accent-soft);color:var(--accent-ink)}
+.tagp.wait{background:#F6F1E6;color:#7A5A12}
+.side section{margin-bottom:28px}
+@media (max-width:900px){.pcols{grid-template-columns:1fr}.two{grid-template-columns:1fr}}
+"""
+
+PORTAL_JS = """
+document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>{
+ navigator.clipboard.writeText(b.dataset.copy).then(()=>{const t=b.textContent;b.textContent='Copied';setTimeout(()=>b.textContent=t,1400)})});
+"""
+
+
+def portal_page(*, action: str, base_url: str, pages: dict, links: list, upcoming: list, made: str) -> str:
+    def theme_for(slug):
+        pg = pages.get(slug, {})
+        if pg.get("theme"):
+            return pg["theme"]
+        return "mvrx" if "mvrxlabs.com" in (pg.get("owner_email") or "").lower() else ""
+
+    cal_opts = "".join(f"<option value='{esc(sl)}'>{esc(pg['owner_email'])}</option>"
+                       for sl, pg in pages.items())
+    lens = "".join(f"<label><input type=radio name=minutes value={m}{' checked' if m == 30 else ''}>"
+                   f"<span>{m} min</span></label>" for m in (15, 20, 30, 45, 60, 90))
+    modes = ("<label><input type=radio name=mode value=always checked><span>Always</span></label>"
+             "<label><input type=radio name=mode value=once><span>Once only</span></label>"
+             "<label><input type=radio name=mode value=days><span>For a few days</span></label>"
+             "<input class=days type=number name=days value=7 min=1 max=90 aria-label='How many days'>")
+    made_html = ""
+    for l in links:
+        if l["code"] == made:
+            url = f"{base_url}/b/{l['code']}"
+            code = embed_code(base_url, f"/b/{l['code']}", theme_for(l["slug"]))
+            made_html = (f"<div class=made><b>Your link is ready.</b> {esc(l['title'])} · {l['minutes']} min · {esc(l['state'])}"
+                         f"<div class=copyrow><code>{esc(url)}</code>"
+                         f"<button type=button class='sbtn go' data-copy='{esc(url)}'>Copy link</button>"
+                         f"<button type=button class=sbtn data-copy='{esc(code)}'>Copy website code</button></div></div>")
+    form = (f"<form class=panel method=post action='{esc(action)}'>"
+            "<h2>Make a booking link</h2><p class=note style='margin:0'>Choose how long they can book, then send the link.</p>"
+            f"<label class=t>How long can they book?</label><div class=chips>{lens}</div>"
+            "<div class=two><div><label class=t for=cal>Which calendar it goes in</label>"
+            f"<select id=cal name=slug>{cal_opts}</select></div>"
+            "<div><label class=t for=nm>Name they see</label>"
+            "<input id=nm name=title placeholder='Intro call' maxlength=80></div></div>"
+            f"<label class=t>Link works</label><div class=chips>{modes}</div>"
+            "<label class=t for=nt>Private note to yourself <span style='font-weight:400;color:var(--muted)'>(they never see it)</span></label>"
+            "<input id=nt name=note placeholder='e.g. Met at the founders dinner' maxlength=200>"
+            "<button class=btn type=submit>Make link</button></form>")
+
+    std = []
+    for sl, pg in pages.items():
+        url = f"{base_url}/book/{sl}"
+        code = embed_code(base_url, f"/book/{sl}", theme_for(sl))
+        std.append(f"<div class=item><div class=row><span class=who>/book/{esc(sl)}</span>"
+                   f"<span class='tagp on'>Always on</span></div>"
+                   f"<div class=sub>{esc(pg['owner_email'])} · lengths {', '.join(str(x) for x in pg.get('lengths', [30]))} min</div>"
+                   f"<div class=acts><button type=button class=sbtn data-copy='{esc(url)}'>Copy link</button>"
+                   f"<button type=button class=sbtn data-copy='{esc(code)}'>Copy website code</button></div></div>")
+    mine = []
+    for l in links:
+        url = f"{base_url}/b/{l['code']}"
+        code = embed_code(base_url, f"/b/{l['code']}", theme_for(l["slug"]))
+        cal = pages.get(l["slug"], {}).get("owner_email", l["slug"])
+        note = f" · {esc(l['note'])}" if l["note"] else ""
+        acts = (f"<button type=button class=sbtn data-copy='{esc(url)}'>Copy link</button>"
+                f"<button type=button class=sbtn data-copy='{esc(code)}'>Website code</button>") if l["open"] else ""
+        mine.append(f"<div class='item{'' if l['open'] else ' dim'}'><div class=row>"
+                    f"<span class=who>{esc(l['title'])} · {l['minutes']} min</span>"
+                    f"<span class='tagp{' on' if l['open'] else ''}'>{esc(l['state'])}</span></div>"
+                    f"<div class=sub>{esc(cal)}{note}</div><div class=acts>{acts}"
+                    f"<form method=post action='{esc(action)}/{esc(l['code'])}/off' style='margin:0'>"
+                    "<button class=sbtn>Remove</button></form></div></div>")
+    up = []
+    for m in upcoming:
+        cls = "wait" if m["status"] != "On" else "on"
+        up.append(f"<div class=item><div class=row><span class=who>{esc(m['who'])}</span>"
+                  f"<span class='tagp {cls}'>{esc(m['status'])}</span></div>"
+                  f"<div class=sub>{esc(m['title'])}<br>{esc(m['when'])}</div></div>")
+    side = ("<div class=side>"
+            "<section><h3>Coming up</h3>" + ("".join(up) or "<p class=note>Nothing booked yet.</p>") + "</section>"
+            "<section><h3>Links you've made</h3>" + ("".join(mine) or "<p class=note>None yet.</p>") + "</section>"
+            "<section><h3>Your standing links</h3>" + "".join(std) + "</section></div>")
+    body = (f"<style>{PORTAL_CSS}</style><div class=shell><div class=portal>"
+            "<div class=ptop><div><h1>Your booking links</h1>"
+            "<p>Private to you. Make a link with the length you want, or copy the code for a website.</p></div></div>"
+            f"{made_html}<div class=pcols>{form}{side}</div>{FOOT}</div></div>")
+    return page("Your booking links", body, script=PORTAL_JS)

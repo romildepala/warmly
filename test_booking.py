@@ -83,7 +83,8 @@ check("/book/work" not in c.get("/book").text, "/book on its own doesn't list th
 check(c.get("/book/nope").text.count("isn't open") == 1, "unknown link is closed")
 r = c.get("/book/work?len=30")
 check(r.status_code == 200 and "Secret board meeting" not in r.text, "booking page hides titles")
-check("keen" not in c.get("/book/work/slot?start=2030-01-01T09:00Z&len=30").text.lower(), "booking form doesn't ask how keen")
+_f = c.get("/book/work/slot?start=2030-01-01T09:00Z&len=30").text
+check("initiator_vote" not in _f and "name=vote" not in _f, "booking form doesn't ask how keen")
 starts = re.findall(r"start=([0-9T:\-]+Z)&amp;len=30|start=([0-9T:\-]+Z)&len=30", r.text)
 starts = [a or b for a, b in starts]
 tomorrow_starts = [s for s in starts if s.startswith(tomorrow.isoformat())]
@@ -147,5 +148,30 @@ for s_ in starts[:2]:
 r = c.post("/book/work", data={"start": starts[3], "length": "30", "name": "Fl", "email": "Flood@example.com",
                                "title": "x", "where_type": "video"})
 check(r.status_code == 429 and "this week" in r.text, "third booking from the same email is refused")
+
+# Portal: make a once-only 45 minute link
+check(c.get("/me/wrong/links").status_code == 404, "portal refuses a wrong link")
+r = c.post("/me/tok-abc/links", data={"slug": "work", "minutes": "45", "title": "Deep dive",
+                                      "mode": "once", "note": "secret note"}, follow_redirects=False)
+code = r.headers["location"].split("made=")[1]
+r = c.get(f"/me/tok-abc/links?made={code}")
+check("Your link is ready" in r.text and f"/b/{code}" in r.text and "embed.js" in r.text, "portal makes a link with website code")
+r = c.get(f"/b/{code}")
+check("Deep dive" in r.text and "45 minutes" in r.text and "secret note" not in r.text, "link page shows its title and length, not the note")
+check("len=45" in r.text and "len=30" not in r.text, "link only offers its own length")
+l_starts = re.findall(r"start=([0-9T:\-]+Z)&", r.text)
+r = c.get(f"/b/{code}?embed=1&theme=mvrx")
+check("class='mvrx embed'" in r.text and "embed=1&theme=mvrx" in r.text.replace("&amp;", "&"), "embed mode and MVRX theme carry through")
+emailer.OUTBOX.clear()
+r = c.post(f"/b/{code}", data={"start": l_starts[0], "length": "45", "name": "Di", "email": "di@example.com",
+                               "where_type": "video", "embed": "1", "theme": "mvrx"})
+check("Booked" in r.text and "mvrx" in r.text, "booking through a made link works (inside the embed)")
+check(any("Deep dive" in m["subject"] for m in emailer.OUTBOX), "invite uses the link's title")
+check("isn't open" in c.get(f"/b/{code}").text, "once-only link closes after one booking")
+check("Di" in c.get("/me/tok-abc/links").text, "portal lists the upcoming meeting")
+c.post(f"/me/tok-abc/links/{code}/off")
+check(f"/b/{code}" not in c.get("/me/tok-abc/links").text, "a link can be removed")
+check("parent.postMessage" not in c.get("/book/work").text, "normal page has no embed script")
+check("iframe" in c.get("/embed.js").text, "embed script is served")
 
 print("\nALL BOOKING CHECKS PASSED")

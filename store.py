@@ -95,6 +95,18 @@ SCHEMA = [
         token         TEXT NOT NULL UNIQUE,
         last_voted_at TEXT
     )""",
+    """CREATE TABLE IF NOT EXISTS booking_links (
+        code          TEXT PRIMARY KEY,
+        slug          TEXT NOT NULL,
+        minutes       INTEGER NOT NULL,
+        title         TEXT NOT NULL,
+        mode          TEXT NOT NULL DEFAULT 'always',
+        expires_at    TEXT,
+        used_at       TEXT,
+        note          TEXT NOT NULL DEFAULT '',
+        active        INTEGER NOT NULL DEFAULT 1,
+        created_at    TEXT NOT NULL
+    )""",
 ]
 # columns added after the first version
 MIGRATIONS = [
@@ -222,3 +234,61 @@ def count_created_since(since_iso, email=None, role="initiator"):
         else:
             row = c.one("SELECT COUNT(*) AS n FROM meetings WHERE created_at >= ?", (since_iso,))
         return int(row["n"]) if row else 0
+
+
+# ---------- booking links made in the private portal ----------
+def create_link(*, slug, minutes, title, mode="always", days=7, note=""):
+    """mode: 'always', 'once' (closes after one booking) or 'days' (expires)."""
+    from datetime import timedelta
+    code = secrets.token_urlsafe(6).replace("-", "x").replace("_", "y")
+    now = datetime.utcnow()
+    expires = (now + timedelta(days=int(days))).isoformat() if mode == "days" else None
+    with _conn() as c:
+        c.execute("""INSERT INTO booking_links (code, slug, minutes, title, mode, expires_at,
+                     note, active, created_at) VALUES (?,?,?,?,?,?,?,1,?)""",
+                  (code, slug, int(minutes), title, mode, expires, note, now.isoformat()))
+    return code
+
+
+def get_link(code):
+    with _conn() as c:
+        return c.one("SELECT * FROM booking_links WHERE code=?", (code,))
+
+
+def list_links():
+    with _conn() as c:
+        return c.all("SELECT * FROM booking_links WHERE active=1 ORDER BY created_at DESC")
+
+
+def link_open(link):
+    if not link or not link["active"]:
+        return False
+    if link["mode"] == "once" and link["used_at"]:
+        return False
+    if link["expires_at"] and link["expires_at"] < datetime.utcnow().isoformat():
+        return False
+    return True
+
+
+def use_link(code):
+    """Mark a once-only link used. True only for the first caller."""
+    with _conn() as c:
+        cur = c.execute("UPDATE booking_links SET used_at=? WHERE code=? AND used_at IS NULL",
+                        (datetime.utcnow().isoformat(), code))
+        return cur.rowcount == 1
+
+
+def turn_off_link(code):
+    with _conn() as c:
+        c.execute("UPDATE booking_links SET active=0 WHERE code=?", (code,))
+
+
+def upcoming_meetings(limit=20):
+    now = datetime.utcnow().isoformat()
+    with _conn() as c:
+        ms = c.all("""SELECT * FROM meetings WHERE status IN ('held','pending') AND end_at >= ?
+                      ORDER BY start_at LIMIT ?""", (now, limit))
+        for m in ms:
+            m["people"] = c.all("SELECT email, role, vote FROM participants WHERE meeting_id=?",
+                                (m["id"],))
+        return ms

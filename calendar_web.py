@@ -204,7 +204,8 @@ def register(app, ctx: dict):
         pages, _ = booking_pages()
         return HTMLResponse(ui.agenda_page(
             days=days, legend=[(s, colour[s]) for s in sources], status_html=status,
-            groups=list(groups.items()), links=[(sl, p["owner_email"]) for sl, p in pages.items()]))
+            groups=list(groups.items()), links=[(sl, p["owner_email"]) for sl, p in pages.items()],
+            portal=f"/me/{token}/links"))
 
     # ------------------------------------------------------------ flood limits
     # Limits are counted from the database, so they survive restarts.
@@ -350,22 +351,44 @@ def register(app, ctx: dict):
         return RedirectResponse(f"/confirm/{token}", status_code=303)
 
     # ------------------------------------------------------------ public booking
-    @app.get("/book", response_class=HTMLResponse)
-    def booking_root():
-        # No list of pages: each link is shared on its own.
-        pages, _ = booking_pages()
-        if len(pages) == 1:
-            return RedirectResponse(f"/book/{next(iter(pages))}", status_code=303)
-        return closed()
+    # Two kinds of public link share the same pages:
+    #   /book/<slug>  the standing link for one calendar (lengths from calendars.toml)
+    #   /b/<code>     a link made in the private portal: one fixed length and title,
+    #                 optionally once-only or expiring.
+    # Add ?embed=1 to show it inside another website, and ?theme=mvrx for MVRX colours.
+    THEMES = {"mvrx"}
 
-    @app.get("/book/{slug}", response_class=HTMLResponse)
-    def booking_page(slug: str, len: int = 0):
+    def _look(booking, embed="", theme=""):
+        th = theme if theme in THEMES else booking.get("theme", "")
+        return {"embed": embed == "1", "theme": th if th in THEMES else ""}
+
+    def resolve(kind, key):
+        """Returns (booking, settings, base_url, link) or None if closed."""
         pages, settings = booking_pages()
-        booking = pages.get(slug)
-        if not booking:
-            return closed()
+        if kind == "book":
+            booking = pages.get(key)
+            return (booking, settings, f"/book/{key}", None) if booking else None
+        link = store.get_link(key)
+        if not store.link_open(link) or link["slug"] not in pages:
+            return None
+        booking = {**pages[link["slug"]], "lengths": [int(link["minutes"])],
+                   "title": link["title"]}
+        return booking, settings, f"/b/{key}", link
+
+    def closed_page(look=None):
+        return HTMLResponse(ui.message_page("Booking", "This booking link isn't open",
+                                            "It may have been used already, or expired. "
+                                            "Check the link you were sent.", look=look), status_code=404)
+
+    def show_pick(kind, key, length, embed, theme):
+        r = resolve(kind, key)
+        if not r:
+            return closed_page(_look({}, embed, theme))
+        booking, settings, base, _ = r
+        look = _look(booking, embed, theme)
+        q = ui.look_query(look)
         lengths = booking.get("lengths", [30])
-        length = len if len in lengths else lengths[0]
+        length = length if length in lengths else lengths[0]
         zone = ZoneInfo(settings.get("timezone", "Europe/London"))
         slots = calcore.bookable_slots(all_busy(), datetime.now(timezone.utc), booking, settings, length)
         by_day = {}
@@ -373,62 +396,174 @@ def register(app, ctx: dict):
             local = t.astimezone(zone)
             by_day.setdefault(local.strftime("%Y-%m-%d"), []).append(
                 [local.strftime("%H:%M"),
-                 f"/book/{slug}/slot?start={t.strftime('%Y-%m-%dT%H:%MZ')}&len={length}"])
+                 f"{base}/slot?start={t.strftime('%Y-%m-%dT%H:%MZ')}&len={length}{q}"])
         return HTMLResponse(ui.pick_page(
-            slug=slug, owner=booking.get("owner_name", "me"), intro=booking.get("intro", ""),
-            zone=str(zone), lengths=lengths, length=length, slots_by_day=by_day))
+            base=base, owner=booking.get("owner_name", "me"), intro=booking.get("intro", ""),
+            zone=str(zone), lengths=lengths, length=length, slots_by_day=by_day,
+            title=booking.get("title", ""), look=look))
 
-    @app.get("/book/{slug}/slot", response_class=HTMLResponse)
-    def booking_form(slug: str, start: str, len: int = 30):
-        pages, settings = booking_pages()
-        booking = pages.get(slug)
-        if not booking:
-            return closed()
+    def show_form(kind, key, start, length, embed, theme):
+        r = resolve(kind, key)
+        if not r:
+            return closed_page(_look({}, embed, theme))
+        booking, settings, base, _ = r
+        look = _look(booking, embed, theme)
         zone = ZoneInfo(settings.get("timezone", "Europe/London"))
         try:
             t = datetime.fromisoformat(start.replace("Z", "+00:00")).astimezone(zone)
         except ValueError:
-            return closed()
-        when = f"{t:%H:%M}–{t + timedelta(minutes=len):%H:%M}, {t:%A %d %B %Y}"
+            return closed_page(look)
+        when = f"{t:%a %d %b %Y}, {t:%H:%M} to {t + timedelta(minutes=length):%H:%M}"
         return HTMLResponse(ui.form_page(
-            slug=slug, owner=booking.get("owner_name", "me"), intro=booking.get("intro", ""),
-            zone=str(zone), length=len, start=start, when=when))
+            base=base, owner=booking.get("owner_name", "me"), intro=booking.get("intro", ""),
+            zone=str(zone), length=length, start=start, when=when,
+            title=booking.get("title", ""), look=look))
 
-    @app.post("/book/{slug}", response_class=HTMLResponse)
-    def booking_submit(request: Request, slug: str, start: str = Form(...), length: int = Form(30),
-                       name: str = Form(...), email: str = Form(...), title: str = Form(...),
-                       where_type: str = Form("video"), where_text: str = Form("")):
-        pages, settings = booking_pages()
-        booking = pages.get(slug)
-        if not booking:
-            return closed()
+    def do_submit(kind, key, request, start, length, name, email, title, where_type, where_text,
+                  embed, theme):
+        r = resolve(kind, key)
+        if not r:
+            return closed_page(_look({}, embed, theme))
+        booking, settings, base, link = r
+        look = _look(booking, embed, theme)
+        back = base + "?" + ui.look_query(look).lstrip("&")
         zone = ZoneInfo(settings.get("timezone", "Europe/London"))
-        t = datetime.fromisoformat(start.replace("Z", "+00:00")).astimezone(timezone.utc)
-        back = f"/book/{slug}"
+        try:
+            t = datetime.fromisoformat(start.replace("Z", "+00:00")).astimezone(timezone.utc)
+        except ValueError:
+            return closed_page(look)
         if length not in booking.get("lengths", [30]):
             return HTMLResponse(ui.message_page("Booking", "That length isn't available",
-                                                "Please pick another.", link=back, link_text="Back"))
+                                                "Please pick another.", link=back, link_text="Back",
+                                                look=look))
         why = booking_blocked(request, email, booking["owner_email"])
         if why:
             return HTMLResponse(ui.message_page("Booking", "Can't book right now", why,
-                                                link=back, link_text="Back"), status_code=429)
+                                                link=back, link_text="Back", look=look), status_code=429)
         # re-check against fresh calendars: the time may have gone since the page loaded
         if t not in calcore.bookable_slots(all_busy(), datetime.now(timezone.utc), booking, settings, length):
             return HTMLResponse(ui.message_page("Taken", "Sorry, that time just went",
                                                 "Someone booked it a moment ago.",
-                                                link=back, link_text="Pick another time"))
+                                                link=back, link_text="Pick another time", look=look))
+        if link and link["mode"] == "once" and not store.use_link(link["code"]):
+            return closed_page(look)
         owner = booking.get("owner_name", "me")
+        title = (booking.get("title") or title).strip() or "Meeting"
         mid = create_booking(booker_name=name.strip(), booker_email=email.strip(),
                              owner_email=booking["owner_email"], owner_name=owner,
-                             title=title.strip(), start_utc=t, minutes=length,
+                             title=title, start_utc=t, minutes=length,
                              where_type=where_type, where_text=where_text, zone=zone)
         m = store.get_meeting(mid)
         local = t.astimezone(zone)
-        when = f"{local:%H:%M}–{local + timedelta(minutes=length):%H:%M}, {local:%A %d %B %Y}"
-        summary = ui.done_summary(title=title.strip(), owner=owner, when=when, zone=str(zone),
+        when = f"{local:%a %d %b %Y}, {local:%H:%M} to {local + timedelta(minutes=length):%H:%M}"
+        summary = ui.done_summary(title=title, owner=owner, when=when, zone=str(zone),
                                   where=(m["meet_url"] or m["location"] or "Video call"))
         return HTMLResponse(ui.message_page(
             "Booked", "Booked",
             f"A calendar invite is on its way to {html.escape(email.strip())}.",
-            ok=True, summary=summary + "<p class=note>You'll also get a short <b>Still keen to meet?</b> "
-                                       "email. Your answer stays private.</p>"))
+            ok=True, look=look,
+            summary=summary + "<p class=note>You'll also get a short <b>Still keen?</b> "
+                              "email. Your answer stays private.</p>"))
+
+    @app.get("/book", response_class=HTMLResponse)
+    def booking_root():
+        # No list of pages: each link is shared on its own.
+        pages, _ = booking_pages()
+        if len(pages) == 1:
+            return RedirectResponse(f"/book/{next(iter(pages))}", status_code=303)
+        return closed_page()
+
+    @app.get("/book/{slug}", response_class=HTMLResponse)
+    def booking_page(slug: str, len: int = 0, embed: str = "", theme: str = ""):
+        return show_pick("book", slug, len, embed, theme)
+
+    @app.get("/book/{slug}/slot", response_class=HTMLResponse)
+    def booking_form(slug: str, start: str, len: int = 30, embed: str = "", theme: str = ""):
+        return show_form("book", slug, start, len, embed, theme)
+
+    @app.post("/book/{slug}", response_class=HTMLResponse)
+    def booking_submit(request: Request, slug: str, start: str = Form(...), length: int = Form(30),
+                       name: str = Form(...), email: str = Form(...), title: str = Form(""),
+                       where_type: str = Form("video"), where_text: str = Form(""),
+                       embed: str = Form(""), theme: str = Form("")):
+        return do_submit("book", slug, request, start, length, name, email, title,
+                         where_type, where_text, embed, theme)
+
+    @app.get("/b/{code}", response_class=HTMLResponse)
+    def link_page(code: str, len: int = 0, embed: str = "", theme: str = ""):
+        return show_pick("link", code, len, embed, theme)
+
+    @app.get("/b/{code}/slot", response_class=HTMLResponse)
+    def link_form(code: str, start: str, len: int = 30, embed: str = "", theme: str = ""):
+        return show_form("link", code, start, len, embed, theme)
+
+    @app.post("/b/{code}", response_class=HTMLResponse)
+    def link_submit(request: Request, code: str, start: str = Form(...), length: int = Form(30),
+                    name: str = Form(...), email: str = Form(...), title: str = Form(""),
+                    where_type: str = Form("video"), where_text: str = Form(""),
+                    embed: str = Form(""), theme: str = Form("")):
+        return do_submit("link", code, request, start, length, name, email, title,
+                         where_type, where_text, embed, theme)
+
+    # ------------------------------------------------------------ embed on other sites
+    @app.get("/embed.js")
+    def embed_js():
+        return Response(ui.EMBED_LOADER, media_type="application/javascript",
+                        headers={"Cache-Control": "public, max-age=300"})
+
+    # ------------------------------------------------------------ private portal
+    def portal_url(token):
+        return f"/me/{token}/links"
+
+    @app.get("/me/{token}/links", response_class=HTMLResponse)
+    def portal(token: str, made: str = ""):
+        if not _token_ok(token):
+            return Response("Not found", status_code=404)
+        pages, settings = booking_pages()
+        zone = ZoneInfo(settings.get("timezone", "Europe/London")) if settings else ZoneInfo("Europe/London")
+        owners = {p["owner_email"].lower() for p in pages.values()}
+        upcoming = []
+        for m in store.upcoming_meetings():
+            others = [x["email"] for x in m["people"] if x["email"].lower() not in owners]
+            if len(others) == len(m["people"]):
+                continue  # not one of Romil's calendars
+            start = datetime.fromisoformat(m["start_at"]).replace(tzinfo=timezone.utc).astimezone(zone)
+            mins = int((datetime.fromisoformat(m["end_at"]) - datetime.fromisoformat(m["start_at"])).total_seconds() // 60)
+            upcoming.append({"who": (m.get("initiator_name") or "").strip() or (others[0] if others else "Someone"),
+                             "email": others[0] if others else "",
+                             "title": m["title"], "when": f"{start:%a %d %b} · {start:%H:%M} · {mins} min",
+                             "status": "Waiting to confirm" if m["status"] == "pending" else "On"})
+        links = []
+        for l in store.list_links():
+            if l["mode"] == "once":
+                state = "Used" if l["used_at"] else "Once only"
+            elif l["mode"] == "days":
+                state = ("Expired" if not store.link_open(l) else
+                         "Until " + datetime.fromisoformat(l["expires_at"]).strftime("%d %b"))
+            else:
+                state = "Always on"
+            links.append({**l, "state": state, "open": store.link_open(l)})
+        return HTMLResponse(ui.portal_page(
+            action=portal_url(token), base_url=ctx["BASE_URL"], pages=pages,
+            links=links, upcoming=upcoming, made=made))
+
+    @app.post("/me/{token}/links")
+    def portal_make(token: str, slug: str = Form(...), minutes: int = Form(30),
+                    title: str = Form(""), mode: str = Form("always"), days: int = Form(7),
+                    note: str = Form("")):
+        if not _token_ok(token):
+            return Response("Not found", status_code=404)
+        pages, _ = booking_pages()
+        if slug not in pages or not (5 <= minutes <= 240) or mode not in ("always", "once", "days"):
+            return RedirectResponse(portal_url(token), status_code=303)
+        code = store.create_link(slug=slug, minutes=minutes,
+                                 title=title.strip()[:80] or f"{minutes} minute call",
+                                 mode=mode, days=max(1, min(days, 90)), note=note.strip()[:200])
+        return RedirectResponse(f"{portal_url(token)}?made={code}", status_code=303)
+
+    @app.post("/me/{token}/links/{code}/off")
+    def portal_off(token: str, code: str):
+        if not _token_ok(token):
+            return Response("Not found", status_code=404)
+        store.turn_off_link(code)
+        return RedirectResponse(portal_url(token), status_code=303)

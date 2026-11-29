@@ -192,19 +192,26 @@ store.init_db()
 
 PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>{title}</title>
+<link rel=preconnect href=https://fonts.googleapis.com>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel=stylesheet>
 <style>
- body{{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:460px;margin:6vh auto;padding:0 20px;color:#1d1d1b;line-height:1.5}}
- h1{{font-size:20px;font-weight:600;margin:0 0 4px}} p{{margin:.4em 0}}
- .muted{{color:#777;font-size:14px}} label{{display:block;font-size:13px;color:#555;margin:14px 0 4px}}
- input,select{{width:100%;font-size:15px;padding:9px;border:1px solid #ccc;border-radius:8px;box-sizing:border-box}}
- .opts{{display:flex;gap:8px;margin:6px 0}}
- .opt{{flex:1;text-align:center;padding:11px 6px;border:1px solid #bbb;border-radius:8px;font-size:15px;background:#fff;cursor:pointer;text-decoration:none;color:#1d1d1b}}
- .opt.sel{{background:#E1F5EE;border-color:#1D9E75;color:#085041}}
- button.primary{{width:100%;margin-top:18px;padding:11px;border:none;border-radius:8px;background:#1d1d1b;color:#fff;font-size:15px;cursor:pointer}}
+ html{{background:#F6F6F4}}
+ body{{font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:460px;margin:6vh auto;padding:0 20px;color:#111111;line-height:1.5;-webkit-font-smoothing:antialiased}}
+ h1{{font-size:26px;font-weight:600;letter-spacing:-.02em;line-height:1.2;margin:0 0 6px}} p{{margin:.4em 0}}
+ a{{color:#0F7B5F}} a:hover{{color:#0A5C47}}
+ .muted{{color:#6B6B66;font-size:14px}} label{{display:block;font-size:13px;font-weight:500;color:#3D3D3A;margin:16px 0 6px}}
+ input,select,textarea{{width:100%;font:inherit;font-size:15px;padding:10px 12px;border:1px solid #DADAD5;border-radius:10px;box-sizing:border-box;background:#fff}}
+ .opts{{display:flex;gap:8px;margin:10px 0 6px}}
+ .opt{{flex:1;text-align:center;padding:14px 6px;border:1px solid #DADAD5;border-radius:12px;font:inherit;font-size:15px;font-weight:500;background:#fff;cursor:pointer;text-decoration:none;color:#111111}}
+ .opt:hover{{border-color:#111111}}
+ .opt.sel{{background:#EEF5F1;border:2px solid #0F7B5F;color:#0A5C47;font-weight:600}}
+ button.primary{{width:100%;margin-top:20px;padding:13px;border:none;border-radius:12px;background:#0F7B5F;color:#fff;font:inherit;font-size:15px;font-weight:600;cursor:pointer}}
+ button.primary:hover{{background:#0A5C47}}
  form.inline{{flex:1;margin:0}} form.inline button{{width:100%;cursor:pointer}}
- .card{{border:1px solid #eee;border-radius:12px;padding:16px;margin-top:14px}}
- .saved{{background:#E1F5EE;color:#085041;border-radius:8px;padding:10px 14px;margin:12px 0 4px;font-size:15px}}
- .hint{{background:#FFF6E0;color:#6b4e00;border-radius:8px;padding:10px 14px;margin:12px 0 4px;font-size:15px}}
+ .card{{background:#fff;border:1px solid #E5E5E1;border-radius:14px;padding:16px 18px;margin-top:14px}}
+ .saved{{background:#111111;color:#fff;border-radius:12px;padding:12px 16px;margin:14px 0 4px;font-size:15px}}
+ .hint{{background:#F6F1E6;color:#7A5A12;border-radius:12px;padding:12px 16px;margin:14px 0 4px;font-size:15px}}
+ details summary{{color:#6B6B66}}
 </style>
 {body}"""
 
