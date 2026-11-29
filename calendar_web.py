@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from fastapi import Form
+from fastapi import Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 import calendar_ui as ui
@@ -206,6 +206,149 @@ def register(app, ctx: dict):
             days=days, legend=[(s, colour[s]) for s in sources], status_html=status,
             groups=list(groups.items()), links=[(sl, p["owner_email"]) for sl, p in pages.items()]))
 
+    # ------------------------------------------------------------ flood limits
+    # Limits are counted from the database, so they survive restarts.
+    LIM = {
+        "new_per_email_day": int(os.getenv("LIMIT_NEW_PER_EMAIL_DAY", "5")),
+        "new_site_day": int(os.getenv("LIMIT_NEW_SITE_DAY", "200")),
+        "book_per_email_week": int(os.getenv("LIMIT_BOOK_PER_EMAIL_WEEK", "2")),
+        "book_per_link_day": int(os.getenv("LIMIT_BOOK_PER_LINK_DAY", "10")),
+        "book_per_ip_hour": int(os.getenv("LIMIT_BOOK_PER_IP_HOUR", "5")),
+    }
+    ip_hits = {}
+
+    def _ago(**kw):
+        return (datetime.utcnow() - timedelta(**kw)).isoformat()
+
+    def _ip(request):
+        fwd = request.headers.get("x-forwarded-for", "")
+        return fwd.split(",")[0].strip() or (request.client.host if request.client else "?")
+
+    def booking_blocked(request, email, owner_email):
+        """Return a reason (str) if this booking should be refused, else ''."""
+        now = _time.monotonic()
+        ip = _ip(request)
+        hits = [t for t in ip_hits.get(ip, []) if now - t < 3600]
+        if len(hits) >= LIM["book_per_ip_hour"]:
+            return "Too many bookings from this connection. Please try again in an hour."
+        if store.count_created_since(_ago(days=7), email=email, role="initiator") >= LIM["book_per_email_week"]:
+            return "This email already has bookings this week. Reply to your invite if you need another time."
+        if store.count_created_since(_ago(days=1), email=owner_email, role="invitee") >= LIM["book_per_link_day"]:
+            return "This calendar is fully booked for today. Please try again tomorrow."
+        hits.append(now)
+        ip_hits[ip] = hits
+        return ""
+
+    # ------------------------------------------------- "set up a meeting" (/new)
+    # Nothing goes to the other person until the organiser confirms from their
+    # own inbox, so the site can't be used to email strangers.
+    render, gate = ctx["render"], ctx["gate"]
+
+    def _sender_for(m):
+        s = ctx["SENDER"]
+        return s.for_meeting(m) if hasattr(s, "for_meeting") else s
+
+    def send_confirm(mid):
+        m = store.get_meeting(mid)
+        org = next(p for p in store.get_participants(mid) if p["role"] == "initiator")
+        other = next(p for p in store.get_participants(mid) if p["role"] == "invitee")
+        link = f"{ctx['BASE_URL']}/confirm/{org['token']}"
+        when = datetime.fromisoformat(m["start_at"]).strftime("%a %d %b, %H:%M")
+        text = (f"Please confirm your Schrödinger's Meeting.\n\n{m['title']}\n{when}\n"
+                f"With: {other['email']}\n\nConfirm and send: {link}\n\n"
+                "Nothing is sent to them until you confirm. If this wasn't you, ignore this email.\n")
+        body_html = (
+            "<div style='font-family:system-ui,sans-serif;font-size:15px;line-height:1.6;color:#1d1d1b;max-width:480px'>"
+            "<p style='margin:0 0 12px'>Please confirm your Schr&ouml;dinger&rsquo;s Meeting.</p>"
+            f"<p style='margin:0'><b>{html.escape(m['title'])}</b></p>"
+            f"<p style='margin:0;color:#555'>{html.escape(when)}</p>"
+            f"<p style='margin:0 0 18px;color:#555'>With: {html.escape(other['email'])}</p>"
+            f"<p><a href='{html.escape(link)}' style='display:inline-block;background:#1d1d1b;color:#fff;"
+            "padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600'>Confirm and send</a></p>"
+            "<p style='color:#777;font-size:13px'>Nothing is sent to them until you confirm. "
+            "If this wasn't you, ignore this email.</p></div>")
+        snd = _sender_for(m)
+        kw = {"body_html": body_html} if "body_html" in inspect.signature(snd.send).parameters else {}
+        snd.send(org["email"], f"Confirm: {m['title']}", text, **kw)
+
+    create_route = None
+    for r in list(app.router.routes):
+        if getattr(r, "path", None) == "/meetings" and "POST" in getattr(r, "methods", set()):
+            create_route = r.endpoint
+            app.router.routes.remove(r)
+
+    if create_route is not None:
+        @app.post("/meetings", response_class=HTMLResponse)
+        def create_with_confirm(request: Request,
+                                ft: str = Form(""), website: str = Form(""),
+                                initiator_name: str = Form(""), initiator_email: str = Form(...),
+                                initiator_vote: str = Form("yes"),
+                                invitee_email: str = Form(...), title: str = Form(...),
+                                start: str = Form(...), end: str = Form(...),
+                                where_type: str = Form("video"), where_text: str = Form(""),
+                                place_id: str = Form(""), notes: str = Form("")):
+            back = "<p><a href=\"/new\">Back</a></p>"
+            if website:
+                return render("Bad request", "<h1>Bad request</h1>" + back)
+            if "_verify_form_token" in ctx and not ctx["_verify_form_token"](ft):
+                return render("Session expired", "<h1>Session expired</h1><p class=muted>Please reload the form and try again.</p>" + back)
+            if "_check_rate_limit" in ctx and not ctx["_check_rate_limit"](_ip(request)):
+                return render("Slow down", "<h1>Too many requests</h1><p class=muted>Please wait a few minutes and try again.</p>" + back)
+            if initiator_email.strip().lower() == invitee_email.strip().lower():
+                return render("Check the emails", "<h1>Two different emails needed</h1>" + back)
+            if store.count_created_since(_ago(days=1), email=initiator_email) >= LIM["new_per_email_day"]:
+                return render("Daily limit", "<h1>That's the limit for today</h1><p class=muted>Each email can set up "
+                              f"{LIM['new_per_email_day']} meetings a day. Please try again tomorrow.</p>" + back)
+            if store.count_created_since(_ago(days=1)) >= LIM["new_site_day"]:
+                return render("Busy", "<h1>We're very busy today</h1><p class=muted>Please try again tomorrow.</p>" + back)
+            try:
+                start_dt, end_dt = datetime.fromisoformat(start), datetime.fromisoformat(end)
+            except ValueError:
+                return render("Check the times", "<h1>Please pick a date and time</h1>" + back)
+            if end_dt <= start_dt:
+                return render("Check the times", "<h1>End must be after start</h1>" + back)
+            location, meet_url, maps_link = ctx["resolve_where"](where_type, where_text.strip(), place_id.strip() or None)
+            mid = store.create_meeting(
+                title=title, start_at=start_dt.isoformat(), end_at=end_dt.isoformat(),
+                where_type=where_type, location=location, meet_url=meet_url, maps_link=maps_link,
+                ics_uid=f"{uuid.uuid4().hex}@warmly", initiator_name=initiator_name.strip(),
+                initiator_email=initiator_email.strip(),
+                initiator_vote=initiator_vote if initiator_vote in gate.VALID else "yes",
+                invitee_email=invitee_email.strip(), notes=notes.strip())
+            store.set_status(mid, "pending")
+            send_confirm(mid)
+            return render("Check your email", f"""<h1>Check your email</h1>
+                <p>We've sent a link to <b>{html.escape(initiator_email.strip())}</b>.</p>
+                <p class=muted>Click <b>Confirm and send</b> in that email and the invite goes to
+                {html.escape(invitee_email.strip())}. Nothing is sent to them until you do.</p>""")
+
+    @app.get("/confirm/{token}", response_class=HTMLResponse)
+    def confirm_page(token: str):
+        # GET never sends anything (email link scanners open links too).
+        m, p = store.get_by_token(token)
+        if not m or p["role"] != "initiator":
+            return render("Not found", "<h1>Link not found</h1>")
+        if m["status"] != "pending":
+            return render("Already sent", f"<h1>Already sent</h1><p class=muted>{html.escape(m['title'])} "
+                          f"has been confirmed. <a href='/v/{token}'>See your answer</a></p>")
+        when = datetime.fromisoformat(m["start_at"]).strftime("%a %d %b, %H:%M")
+        return render("Confirm", f"""<h1>{html.escape(m['title'])}</h1><p class=muted>{when}</p>
+            <form method=post action="/confirm/{token}"><button class=primary type=submit>Confirm and send</button></form>""")
+
+    @app.post("/confirm/{token}")
+    def confirm_send(token: str):
+        m, p = store.get_by_token(token)
+        if not m or p["role"] != "initiator":
+            return render("Not found", "<h1>Link not found</h1>")
+        if m["status"] == "pending":
+            store.set_status(m["id"], "held")
+            ctx["send_invites"](m["id"])
+            ctx["apply_gate"](m["id"])
+            return render("Sent", "<h1>Sent</h1><p>The invite is on its way to both of you.</p>"
+                          "<p class=muted>Each of you can tap Yes / Don't mind / No anytime before it starts.</p>"
+                          "<p><a href=\"/new\">Set up another</a></p>")
+        return RedirectResponse(f"/confirm/{token}", status_code=303)
+
     # ------------------------------------------------------------ public booking
     @app.get("/book", response_class=HTMLResponse)
     def booking_root():
@@ -252,7 +395,7 @@ def register(app, ctx: dict):
             zone=str(zone), length=len, start=start, when=when))
 
     @app.post("/book/{slug}", response_class=HTMLResponse)
-    def booking_submit(slug: str, start: str = Form(...), length: int = Form(30),
+    def booking_submit(request: Request, slug: str, start: str = Form(...), length: int = Form(30),
                        name: str = Form(...), email: str = Form(...), title: str = Form(...),
                        where_type: str = Form("video"), where_text: str = Form("")):
         pages, settings = booking_pages()
@@ -265,6 +408,10 @@ def register(app, ctx: dict):
         if length not in booking.get("lengths", [30]):
             return HTMLResponse(ui.message_page("Booking", "That length isn't available",
                                                 "Please pick another.", link=back, link_text="Back"))
+        why = booking_blocked(request, email, booking["owner_email"])
+        if why:
+            return HTMLResponse(ui.message_page("Booking", "Can't book right now", why,
+                                                link=back, link_text="Back"), status_code=429)
         # re-check against fresh calendars: the time may have gone since the page loaded
         if t not in calcore.bookable_slots(all_busy(), datetime.now(timezone.utc), booking, settings, length):
             return HTMLResponse(ui.message_page("Taken", "Sorry, that time just went",

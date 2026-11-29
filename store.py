@@ -208,3 +208,17 @@ def cancelled_meetings():
 def mark_reminded(mid, which):
     """Older name used by the GitHub copy of reminders.py."""
     claim_reminder(mid, which)
+
+
+def count_created_since(since_iso, email=None, role="initiator"):
+    """How many meetings were created since `since_iso` (optionally only those
+    where `email` is the participant with `role`). Used for flood limits."""
+    with _conn() as c:
+        if email:
+            row = c.one("""SELECT COUNT(*) AS n FROM meetings m JOIN participants p
+                           ON p.meeting_id = m.id AND p.role = ?
+                           WHERE m.created_at >= ? AND LOWER(p.email) = ?""",
+                        (role, since_iso, email.strip().lower()))
+        else:
+            row = c.one("SELECT COUNT(*) AS n FROM meetings WHERE created_at >= ?", (since_iso,))
+        return int(row["n"]) if row else 0

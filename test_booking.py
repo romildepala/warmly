@@ -15,7 +15,7 @@ def check(cond, msg):
 d = Path(tempfile.mkdtemp())
 os.chdir(d)
 os.environ.update({"CALMERGE_FEED_TOKEN": "tok-abc", "CALMERGE_MAX_AGE_MIN": "0",
-                   "EMAIL_BACKEND": ""})
+                   "EMAIL_BACKEND": "", "LIMIT_BOOK_PER_IP_HOUR": "50"})
 
 # A busy block tomorrow 10:00-12:00 London, called "Secret board meeting"
 tomorrow = (datetime.now(timezone.utc) + timedelta(days=1)).date()
@@ -137,5 +137,15 @@ c.post("/book/magic", data={"start": m_starts[0], "length": "30", "name": "Cy", 
                             "title": "Show", "where_type": "video"})
 check(sorted(m["to"] for m in emailer.OUTBOX) == ["cy@example.com", "magic@example.com"],
       "magic link invites go to the magic email")
+
+# Flood limits: the same email can only book twice a week
+r = c.get("/book/work?len=30")
+starts = re.findall(r"start=([0-9T:\-]+Z)&", r.text)
+for s_ in starts[:2]:
+    c.post("/book/work", data={"start": s_, "length": "30", "name": "Fl", "email": "flood@example.com",
+                               "title": "x", "where_type": "video"})
+r = c.post("/book/work", data={"start": starts[3], "length": "30", "name": "Fl", "email": "Flood@example.com",
+                               "title": "x", "where_type": "video"})
+check(r.status_code == 429 and "this week" in r.text, "third booking from the same email is refused")
 
 print("\nALL BOOKING CHECKS PASSED")
