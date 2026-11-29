@@ -107,6 +107,50 @@ SCHEMA = [
         active        INTEGER NOT NULL DEFAULT 1,
         created_at    TEXT NOT NULL
     )""",
+    """CREATE TABLE IF NOT EXISTS users (
+        id            TEXT PRIMARY KEY,
+        email         TEXT NOT NULL UNIQUE,
+        name          TEXT NOT NULL DEFAULT '',
+        handle        TEXT UNIQUE,
+        timezone      TEXT NOT NULL DEFAULT 'Europe/London',
+        hours         TEXT NOT NULL DEFAULT '09:00-17:00',
+        workdays      TEXT NOT NULL DEFAULT '1,2,3,4,5',
+        min_notice_hours INTEGER NOT NULL DEFAULT 12,
+        buffer_min    INTEGER NOT NULL DEFAULT 15,
+        days_ahead    INTEGER NOT NULL DEFAULT 21,
+        created_at    TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS login_codes (
+        token         TEXT PRIMARY KEY,
+        email         TEXT NOT NULL,
+        expires_at    TEXT NOT NULL,
+        used_at       TEXT,
+        created_at    TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS sessions (
+        token         TEXT PRIMARY KEY,
+        user_id       TEXT NOT NULL,
+        expires_at    TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS user_calendars (
+        id            TEXT PRIMARY KEY,
+        user_id       TEXT NOT NULL,
+        kind          TEXT NOT NULL,
+        label         TEXT NOT NULL DEFAULT '',
+        url           TEXT NOT NULL DEFAULT '',
+        refresh_token TEXT NOT NULL DEFAULT '',
+        last_error    TEXT NOT NULL DEFAULT '',
+        created_at    TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS user_pages (
+        id            TEXT PRIMARY KEY,
+        user_id       TEXT NOT NULL,
+        slug          TEXT NOT NULL,
+        title         TEXT NOT NULL,
+        minutes       INTEGER NOT NULL,
+        active        INTEGER NOT NULL DEFAULT 1,
+        created_at    TEXT NOT NULL
+    )""",
     """CREATE TABLE IF NOT EXISTS portal_settings (
         key           TEXT PRIMARY KEY,
         value         TEXT NOT NULL
@@ -116,6 +160,7 @@ SCHEMA = [
 MIGRATIONS = [
     ("meetings", "initiator_name", "TEXT NOT NULL DEFAULT ''"),
     ("meetings", "notes", "TEXT NOT NULL DEFAULT ''"),
+    ("booking_links", "user_id", "TEXT"),
 ]
 
 
@@ -263,7 +308,7 @@ def link_name_problem(name):
     return ""
 
 
-def create_link(*, slug, minutes, title, mode="always", days=7, note="", name=""):
+def create_link(*, slug, minutes, title, mode="always", days=7, note="", name="", user_id=None):
     """mode: 'always', 'once' (closes after one booking) or 'days' (expires).
     name: optional custom link name (checked with link_name_problem first)."""
     from datetime import timedelta
@@ -275,8 +320,8 @@ def create_link(*, slug, minutes, title, mode="always", days=7, note="", name=""
     expires = (now + timedelta(days=int(days))).isoformat() if mode == "days" else None
     with _conn() as c:
         c.execute("""INSERT INTO booking_links (code, slug, minutes, title, mode, expires_at,
-                     note, active, created_at) VALUES (?,?,?,?,?,?,?,1,?)""",
-                  (code, slug, int(minutes), title, mode, expires, note, now.isoformat()))
+                     note, active, created_at, user_id) VALUES (?,?,?,?,?,?,?,1,?,?)""",
+                  (code, slug, int(minutes), title, mode, expires, note, now.isoformat(), user_id))
     return code
 
 
@@ -285,9 +330,13 @@ def get_link(code):
         return c.one("SELECT * FROM booking_links WHERE code=?", (code,))
 
 
-def list_links():
+def list_links(user_id=None):
+    """Romil's own links (user_id None) or one signed-in user's links."""
     with _conn() as c:
-        return c.all("SELECT * FROM booking_links WHERE active=1 ORDER BY created_at DESC")
+        if user_id:
+            return c.all("SELECT * FROM booking_links WHERE active=1 AND user_id=? ORDER BY created_at DESC",
+                         (user_id,))
+        return c.all("SELECT * FROM booking_links WHERE active=1 AND user_id IS NULL ORDER BY created_at DESC")
 
 
 def link_open(link):
@@ -324,13 +373,192 @@ def upcoming_meetings(limit=20):
         return ms
 
 
-def get_settings():
+def get_settings(prefix=""):
+    """prefix '' = Romil's own portal; 'u:<id>:' = a signed-in user's."""
     with _conn() as c:
-        return {r["key"]: r["value"] for r in c.all("SELECT key, value FROM portal_settings")}
+        rows = c.all("SELECT key, value FROM portal_settings")
+    if prefix:
+        return {r["key"][len(prefix):]: r["value"] for r in rows if r["key"].startswith(prefix)}
+    return {r["key"]: r["value"] for r in rows if not r["key"].startswith("u:")}
 
 
-def save_settings(values):
+def save_settings(values, prefix=""):
     with _conn() as c:
         for k, v in values.items():
-            c.execute("DELETE FROM portal_settings WHERE key=?", (k,))
-            c.execute("INSERT INTO portal_settings (key, value) VALUES (?,?)", (k, str(v)))
+            c.execute("DELETE FROM portal_settings WHERE key=?", (prefix + k,))
+            c.execute("INSERT INTO portal_settings (key, value) VALUES (?,?)", (prefix + k, str(v)))
+
+
+# ---------- accounts (other people using the tool) ----------
+def _now():
+    return datetime.utcnow().isoformat()
+
+
+def get_user(uid):
+    with _conn() as c:
+        return c.one("SELECT * FROM users WHERE id=?", (uid,))
+
+
+def get_user_by_email(email):
+    with _conn() as c:
+        return c.one("SELECT * FROM users WHERE email=?", ((email or "").strip().lower(),))
+
+
+def get_user_by_handle(handle):
+    with _conn() as c:
+        return c.one("SELECT * FROM users WHERE handle=?", ((handle or "").strip().lower(),))
+
+
+def get_or_create_user(email, name=""):
+    email = email.strip().lower()
+    u = get_user_by_email(email)
+    if u:
+        return u, False
+    uid = uuid.uuid4().hex
+    with _conn() as c:
+        c.execute("INSERT INTO users (id, email, name, created_at) VALUES (?,?,?,?)",
+                  (uid, email, name.strip(), _now()))
+    return get_user(uid), True
+
+
+USER_FIELDS = {"name", "handle", "timezone", "hours", "workdays", "min_notice_hours",
+               "buffer_min", "days_ahead"}
+
+
+def update_user(uid, **fields):
+    fields = {k: v for k, v in fields.items() if k in USER_FIELDS}
+    if not fields:
+        return
+    with _conn() as c:
+        c.execute(f"UPDATE users SET {', '.join(k + '=?' for k in fields)} WHERE id=?",
+                  (*fields.values(), uid))
+
+
+def make_login_code(email, minutes=30):
+    from datetime import timedelta
+    token = secrets.token_urlsafe(24)
+    now = datetime.utcnow()
+    with _conn() as c:
+        c.execute("INSERT INTO login_codes (token, email, expires_at, created_at) VALUES (?,?,?,?)",
+                  (token, email.strip().lower(), (now + timedelta(minutes=minutes)).isoformat(),
+                   now.isoformat()))
+    return token
+
+
+def count_login_codes_since(email, since_iso):
+    with _conn() as c:
+        row = c.one("SELECT COUNT(*) AS n FROM login_codes WHERE email=? AND created_at >= ?",
+                    (email.strip().lower(), since_iso))
+        return int(row["n"]) if row else 0
+
+
+def peek_login_code(token):
+    with _conn() as c:
+        row = c.one("SELECT * FROM login_codes WHERE token=?", (token,))
+    if not row or row["used_at"] or row["expires_at"] < _now():
+        return None
+    return row
+
+
+def use_login_code(token):
+    """Returns the email once; None if unknown, used or expired."""
+    row = peek_login_code(token)
+    if not row:
+        return None
+    with _conn() as c:
+        cur = c.execute("UPDATE login_codes SET used_at=? WHERE token=? AND used_at IS NULL",
+                        (_now(), token))
+        return row["email"] if cur.rowcount == 1 else None
+
+
+def make_session(uid, days=30):
+    from datetime import timedelta
+    token = secrets.token_urlsafe(32)
+    with _conn() as c:
+        c.execute("INSERT INTO sessions (token, user_id, expires_at) VALUES (?,?,?)",
+                  (token, uid, (datetime.utcnow() + timedelta(days=days)).isoformat()))
+    return token
+
+
+def session_user(token):
+    if not token:
+        return None
+    with _conn() as c:
+        s = c.one("SELECT * FROM sessions WHERE token=?", (token,))
+        if not s or s["expires_at"] < _now():
+            return None
+        return c.one("SELECT * FROM users WHERE id=?", (s["user_id"],))
+
+
+def end_session(token):
+    with _conn() as c:
+        c.execute("DELETE FROM sessions WHERE token=?", (token or "",))
+
+
+def add_calendar(uid, *, kind, label="", url="", refresh_token=""):
+    cid = uuid.uuid4().hex
+    with _conn() as c:
+        if kind == "google":  # one Google connection per account: replace the old one
+            c.execute("DELETE FROM user_calendars WHERE user_id=? AND kind='google' AND label=?",
+                      (uid, label))
+        c.execute("""INSERT INTO user_calendars (id, user_id, kind, label, url, refresh_token, created_at)
+                     VALUES (?,?,?,?,?,?,?)""", (cid, uid, kind, label, url, refresh_token, _now()))
+    return cid
+
+
+def list_calendars(uid):
+    with _conn() as c:
+        return c.all("SELECT * FROM user_calendars WHERE user_id=? ORDER BY created_at", (uid,))
+
+
+def remove_calendar(uid, cid):
+    with _conn() as c:
+        c.execute("DELETE FROM user_calendars WHERE id=? AND user_id=?", (cid, uid))
+
+
+def set_calendar_error(cid, err):
+    with _conn() as c:
+        c.execute("UPDATE user_calendars SET last_error=? WHERE id=?", ((err or "")[:300], cid))
+
+
+def add_page(uid, *, slug, title, minutes):
+    pid = uuid.uuid4().hex
+    with _conn() as c:
+        c.execute("""INSERT INTO user_pages (id, user_id, slug, title, minutes, active, created_at)
+                     VALUES (?,?,?,?,?,1,?)""", (pid, uid, slug, title, int(minutes), _now()))
+    return pid
+
+
+def list_pages(uid, active_only=True):
+    with _conn() as c:
+        q = "SELECT * FROM user_pages WHERE user_id=?" + (" AND active=1" if active_only else "")
+        return c.all(q + " ORDER BY minutes, created_at", (uid,))
+
+
+def get_page(uid, slug):
+    with _conn() as c:
+        return c.one("SELECT * FROM user_pages WHERE user_id=? AND slug=? AND active=1", (uid, slug))
+
+
+def remove_page(uid, pid):
+    with _conn() as c:
+        c.execute("UPDATE user_pages SET active=0 WHERE id=? AND user_id=?", (pid, uid))
+
+
+def held_meetings_for(email):
+    with _conn() as c:
+        return c.all("""SELECT m.* FROM meetings m JOIN participants p ON p.meeting_id = m.id
+                        WHERE m.status IN ('held','pending') AND LOWER(p.email)=?""",
+                     ((email or "").strip().lower(),))
+
+
+def upcoming_for(email, limit=20):
+    now = datetime.utcnow().isoformat()
+    with _conn() as c:
+        ms = c.all("""SELECT m.* FROM meetings m JOIN participants p ON p.meeting_id = m.id
+                      WHERE m.status IN ('held','pending') AND m.end_at >= ? AND LOWER(p.email)=?
+                      ORDER BY m.start_at LIMIT ?""", (now, (email or "").strip().lower(), limit))
+        for m in ms:
+            m["people"] = c.all("SELECT email, role, vote FROM participants WHERE meeting_id=?",
+                                (m["id"],))
+        return ms

@@ -363,13 +363,21 @@ def register(app, ctx: dict):
         return {"embed": embed == "1", "theme": th if th in THEMES else ""}
 
     def resolve(kind, key):
-        """Returns (booking, settings, base_url, link) or None if closed."""
+        """Returns (booking, settings, base_url, link) or None if closed.
+        kind: 'book' (Romil's standing links), 'link' (/b/<code>), 'user' ((handle, slug))."""
+        if kind == "user":
+            return ctx["resolve_user"](*key) if "resolve_user" in ctx else None
         pages, settings = booking_pages()
         if kind == "book":
             booking = pages.get(key)
             return (booking, settings, f"/book/{key}", None) if booking else None
         link = store.get_link(key) or store.get_link(key.lower())
-        if not store.link_open(link) or link["slug"] not in pages:
+        if not store.link_open(link):
+            return None
+        if link.get("user_id"):
+            r = ctx["resolve_user_link"](link) if "resolve_user_link" in ctx else None
+            return (*r[:2], f"/b/{link['code']}", link) if r else None
+        if link["slug"] not in pages:
             return None
         booking = {**pages[link["slug"]], "lengths": [int(link["minutes"])],
                    "title": link["title"]}
@@ -390,7 +398,8 @@ def register(app, ctx: dict):
         lengths = booking.get("lengths", [30])
         length = length if length in lengths else lengths[0]
         zone = ZoneInfo(settings.get("timezone", "Europe/London"))
-        slots = calcore.bookable_slots(all_busy(), datetime.now(timezone.utc), booking, settings, length)
+        slots = calcore.bookable_slots(booking.get("_busy", all_busy)(), datetime.now(timezone.utc),
+                                       booking, settings, length)
         by_day = {}
         for t in slots:
             local = t.astimezone(zone)
@@ -441,7 +450,8 @@ def register(app, ctx: dict):
             return HTMLResponse(ui.message_page("Booking", "Can't book right now", why,
                                                 link=back, link_text="Back", look=look), status_code=429)
         # re-check against fresh calendars: the time may have gone since the page loaded
-        if t not in calcore.bookable_slots(all_busy(), datetime.now(timezone.utc), booking, settings, length):
+        if t not in calcore.bookable_slots(booking.get("_busy", all_busy)(), datetime.now(timezone.utc),
+                                           booking, settings, length):
             return HTMLResponse(ui.message_page("Taken", "Sorry, that time just went",
                                                 "Someone booked it a moment ago.",
                                                 link=back, link_text="Pick another time", look=look))
@@ -599,3 +609,9 @@ def register(app, ctx: dict):
             return Response("Not found", status_code=404)
         store.turn_off_link(code)
         return RedirectResponse(portal_url(token), status_code=303)
+
+    # ------------------------------------------------------------ other people's accounts
+    ctx.update(create_booking=create_booking, show_pick=show_pick, show_form=show_form,
+               do_submit=do_submit, closed_page=closed_page, client_ip=_ip)
+    import accounts
+    accounts.register(app, ctx)

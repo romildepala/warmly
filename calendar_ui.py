@@ -404,13 +404,14 @@ footer{color:#9ca3af;font-size:13px;text-align:center;padding:30px 0 40px}
 def landing_page() -> str:
     body = f"""<style>{LANDING_CSS}</style><div class=land>
 <header class=top><a class=brand href="/"><i>?</i>Schr&ouml;dinger&rsquo;s Meeting</a>
-<a class="btn ghost" style="height:40px;margin:0;padding:0 18px" href="/new">Set one up</a></header>
+<span style="display:flex;gap:8px"><a class="btn ghost" style="height:40px;margin:0;padding:0 18px" href="/login">Sign in</a>
+<a class="btn" style="height:40px;margin:0;padding:0 18px" href="/login">Get your booking page</a></span></header>
 
 <section class=hero>
  <span class=eyebrow>Both on and off, until you each decide</span>
  <h1>Meetings that only happen if you both actually want them</h1>
  <p>Each of you answers privately. If one of you isn&rsquo;t up for it, it quietly cancels for both, and nobody finds out who said no.</p>
- <div class=cta><a class=btn href="/new">Set up a meeting</a><a class="btn ghost" href="#how">How it works</a></div>
+ <div class=cta><a class=btn href="/login">Get your own booking page</a><a class="btn ghost" href="/new">Set up one meeting</a></div>
  <div class=demo>
   <div class=q>Coffee with Sam: still keen to meet?</div>
   <div class=w>Tue 1 Dec, 10:00 &middot; Google Meet</div>
@@ -446,12 +447,12 @@ def landing_page() -> str:
   <details><summary>Can the other person tell it was me who said no?</summary><p>No. Whoever said no, you both get exactly the same cancellation message.</p></details>
   <details><summary>Can I change my answer?</summary><p>Yes, any time before the meeting starts. But once it&rsquo;s cancelled it stays cancelled. You can always set up a new one.</p></details>
   <details><summary>What if I forget to answer?</summary><p>Silence counts as Yes, so nothing gets cancelled by accident. We send a gentle nudge a day before and two hours before.</p></details>
-  <details><summary>Do I need an account?</summary><p>No. Everything happens through the email and calendar invite you already use.</p></details>
+  <details><summary>Do I need an account?</summary><p>Not to answer an invite or book someone. To get your own booking page, sign in with your email or Google and connect your calendar. We only ever see when you&rsquo;re busy, never what your events are.</p></details>
  </div>
 </section>
 
-<section class=final><h2>Only meet when it&rsquo;s mutual.</h2><a class=btn href="/new">Set up a meeting</a></section>
-<footer>Schr&ouml;dinger&rsquo;s Meeting</footer>
+<section class=final><h2>Only meet when it&rsquo;s mutual.</h2><a class=btn href="/login">Get your own booking page</a></section>
+<footer>Schr&ouml;dinger&rsquo;s Meeting &middot; <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></footer>
 </div>"""
     return page("Schrödinger’s Meeting", body)
 
@@ -549,6 +550,42 @@ i.addEventListener('input',()=>{clearTimeout(t);const v=i.value.trim();
  }),300)});})();
 """
 
+APP_CSS = """
+.appnav{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:28px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+.appnav .brand{font-weight:600;margin-right:14px;text-decoration:none}
+.appnav a.tab{padding:8px 12px;border-radius:10px;text-decoration:none;font-size:14px;font-weight:500;color:#3D3D3A}
+.appnav a.tab:hover{background:var(--soft)}
+.appnav a.tab.on{background:var(--soft);color:var(--ink);font-weight:600}
+.appnav .grow{flex:1}
+.appnav form{margin:0}
+.appnav .who{font-size:13px;color:var(--muted);margin-right:6px}
+.publink{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px 16px;margin-bottom:20px;font-size:14px}
+.publink code{font-size:14px;font-weight:500}
+.publink .grow{flex:1}
+.warnbox{background:#F6F1E6;color:#7A5A12;border-radius:12px;padding:12px 16px;margin-bottom:20px;font-size:14px}
+.warnbox a{color:inherit;font-weight:600}
+.panel+.panel{margin-top:20px}
+.panel .row2{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap}
+.panel .row2>div{flex:1;min-width:160px}
+.listrow{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+.listrow:first-of-type{border-top:0}
+.listrow .sub{color:var(--muted);font-size:13px}
+.listrow .err{color:#B42318;font-size:13px}
+.gbtn{display:inline-flex;align-items:center;gap:10px;height:46px;padding:0 18px;border:1px solid var(--field);border-radius:12px;background:#fff;color:var(--ink);font:inherit;font-weight:600;text-decoration:none;cursor:pointer}
+.gbtn:hover{border-color:var(--ink)}
+.gbtn svg{width:18px;height:18px;flex-basis:18px}
+.days7{display:flex;gap:6px;flex-wrap:wrap}
+.days7 label{margin:0;position:relative;cursor:pointer}
+.days7 input{position:absolute;opacity:0;width:1px;height:1px}
+.days7 span{display:inline-flex;align-items:center;justify-content:center;width:52px;height:40px;border:1px solid var(--field);border-radius:10px;font-size:14px;font-weight:500}
+.days7 input:checked+span{background:var(--sel);border-color:var(--sel);color:#fff}
+.or{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:13px;margin:22px 0}
+.or:before,.or:after{content:"";flex:1;height:1px;background:var(--line)}
+.prose{max-width:720px}
+.prose h2{margin-top:28px}
+.prose p,.prose li{color:#3D3D3A}
+"""
+
 PORTAL_JS = """
 document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>{
  navigator.clipboard.writeText(b.dataset.copy).then(()=>{const t=b.textContent;b.textContent='Copied';setTimeout(()=>b.textContent=t,1400)})});
@@ -556,7 +593,11 @@ document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>{
 
 
 def portal_page(*, action: str, base_url: str, pages: dict, links: list, upcoming: list, made: str,
-                error: str = "", notice: str = "", defaults=None) -> str:
+                error: str = "", notice: str = "", defaults=None, page_path=None, nav: str = "",
+                standing_title: str = "Your standing links", extra_side: str = "",
+                standing_pages=None, heading: str = "Your booking links") -> str:
+    """pages: {slug: {owner_email, lengths, label?}}. page_path(slug) gives each page's public path."""
+    page_path = page_path or (lambda sl: f"/book/{sl}")
     d = defaults or {}
     d_min = int(d.get("minutes") or 30)
     d_slug = d.get("slug") or ""
@@ -571,6 +612,11 @@ def portal_page(*, action: str, base_url: str, pages: dict, links: list, upcomin
 
     cal_opts = "".join(f"<option value='{esc(sl)}'{' selected' if sl == d_slug else ''}>{esc(pg['owner_email'])}</option>"
                        for sl, pg in pages.items())
+    if len(pages) == 1:
+        cal_field = f"<input type=hidden name=slug value='{esc(next(iter(pages)))}'>"
+    else:
+        cal_field = ("<div><label class=t for=cal>Which calendar it goes in</label>"
+                     f"<select id=cal name=slug>{cal_opts}</select></div>")
     choices = sorted({15, 20, 30, 45, 60, 90, d_min})
     lens = "".join(f"<label><input type=radio name=minutes value={m}{' checked' if m == d_min else ''}>"
                    f"<span>{m} min</span></label>" for m in choices)
@@ -591,8 +637,7 @@ def portal_page(*, action: str, base_url: str, pages: dict, links: list, upcomin
     form = (f"<form class=panel method=post action='{esc(action)}'>"
             "<h2>Make a booking link</h2><p class=note style='margin:0'>Choose how long they can book, then send the link.</p>"
             f"<label class=t>How long can they book?</label><div class=chips>{lens}</div>"
-            "<div class=two><div><label class=t for=cal>Which calendar it goes in</label>"
-            f"<select id=cal name=slug>{cal_opts}</select></div>"
+            f"<div class=two>{cal_field}"
             "<div><label class=t for=nm>Name they see</label>"
             f"<input id=nm name=title placeholder='Intro call' maxlength=80 value='{esc(d_title)}'></div></div>"
             "<label class=t for=ln>Link name <span style='font-weight:400;color:var(--muted)'>(optional, leave blank for a random one)</span></label>"
@@ -608,26 +653,28 @@ def portal_page(*, action: str, base_url: str, pages: dict, links: list, upcomin
             "Just save as defaults</button></div></form>")
 
     std = []
-    for sl, pg in pages.items():
-        url = f"{base_url}/book/{sl}"
-        code = embed_code(base_url, f"/book/{sl}", theme_for(sl))
-        std.append(f"<div class=item><div class=row><span class=who>/book/{esc(sl)}</span>"
+    for sl, pg in (pages if standing_pages is None else standing_pages).items():
+        path = page_path(sl)
+        url = f"{base_url}{path}"
+        code = embed_code(base_url, path, theme_for(sl))
+        std.append(f"<div class=item><div class=row><span class=who>{esc(pg.get('label') or path)}</span>"
                    f"<span class='tagp on'>Always on</span></div>"
-                   f"<div class=sub>{esc(pg['owner_email'])} · lengths {', '.join(str(x) for x in pg.get('lengths', [30]))} min</div>"
+                   f"<div class=sub>{esc(path if pg.get('label') else pg['owner_email'])} · "
+                   f"{', '.join(str(x) for x in pg.get('lengths', [30]))} min</div>"
                    f"<div class=acts><button type=button class=sbtn data-copy='{esc(url)}'>Copy link</button>"
                    f"<button type=button class=sbtn data-copy='{esc(code)}'>Copy website code</button></div></div>")
     mine = []
     for l in links:
         url = f"{base_url}/b/{l['code']}"
         code = embed_code(base_url, f"/b/{l['code']}", theme_for(l["slug"]))
-        cal = pages.get(l["slug"], {}).get("owner_email", l["slug"])
+        cal = "" if len(pages) == 1 else pages.get(l["slug"], {}).get("owner_email", l["slug"])
         note = f" · {esc(l['note'])}" if l["note"] else ""
         acts = (f"<button type=button class=sbtn data-copy='{esc(url)}'>Copy link</button>"
                 f"<button type=button class=sbtn data-copy='{esc(code)}'>Website code</button>") if l["open"] else ""
         mine.append(f"<div class='item{'' if l['open'] else ' dim'}'><div class=row>"
                     f"<span class=who>{esc(l['title'])} · {l['minutes']} min</span>"
                     f"<span class='tagp{' on' if l['open'] else ''}'>{esc(l['state'])}</span></div>"
-                    f"<div class=sub>{esc(cal)}{note}</div><div class=acts>{acts}"
+                    f"<div class=sub>/b/{esc(l['code'])}{(' · ' + esc(cal)) if cal else ''}{note}</div><div class=acts>{acts}"
                     f"<form method=post action='{esc(action)}/{esc(l['code'])}/off' style='margin:0'>"
                     "<button class=sbtn>Remove</button></form></div></div>")
     up = []
@@ -639,9 +686,10 @@ def portal_page(*, action: str, base_url: str, pages: dict, links: list, upcomin
     side = ("<div class=side>"
             "<section><h3>Coming up</h3>" + ("".join(up) or "<p class=note>Nothing booked yet.</p>") + "</section>"
             "<section><h3>Links you've made</h3>" + ("".join(mine) or "<p class=note>None yet.</p>") + "</section>"
-            "<section><h3>Your standing links</h3>" + "".join(std) + "</section></div>")
-    body = (f"<style>{PORTAL_CSS}</style><div class=shell><div class=portal>"
-            "<div class=ptop><div><h1>Your booking links</h1>"
+            f"<section><h3>{esc(standing_title)}</h3>" + ("".join(std) or "<p class=note>None yet.</p>")
+            + "</section>" + extra_side + "</div>")
+    body = (f"<style>{PORTAL_CSS}{APP_CSS}</style><div class=shell><div class=portal>{nav}"
+            f"<div class=ptop><div><h1>{esc(heading)}</h1>"
             "<p>Private to you. Make a link with the length you want, or copy the code for a website.</p></div></div>"
             + (f"<div class=perr>{esc(error)}</div>" if error else "")
             + (f"<div class=pok>{esc(notice)}</div>" if notice else "")
