@@ -1,33 +1,63 @@
 """Where the meeting happens: video (Google Meet), a Maps place, or free text.
 
-Meet links are minted only for video meetings. In dev we return a placeholder
-so the app runs with no Google credentials; in production swap mint_meet_link()
-for a real Meet REST API spaces.create call from your one authorised account.
+Meet links:
+  - If GOOGLE_MEET_SERVICE_ACCOUNT_JSON is set, creates a real Meet space via
+    the Meet REST API (spaces.create) using a service account.
+  - Otherwise returns a clearly-fake dev placeholder so the app runs offline.
 
-Maps URLs are keyless deep links - no API call, just a URL that opens Google
-Maps. (Places Autocomplete on the form, which gives a place_id, does need a
-Maps API key; that's a frontend enhancement, noted in the README.)
+Maps URLs are keyless deep links — no API call, just a URL that opens Google
+Maps. Places Autocomplete (which gives a place_id for a nicer pin) needs a
+Maps JS API key; that is loaded from GOOGLE_MAPS_API_KEY by app.py.
 """
+import json
 import os
 import uuid
 from urllib.parse import quote
+from urllib.request import Request as UReq, urlopen
 
 VIDEO = "video"
 PLACE = "place"
 FREETEXT = "freetext"
 
+_SA_SCOPES = ["https://www.googleapis.com/auth/meetings.space.created"]
+
+
+def _create_meet_space(sa_json: str) -> str:
+    """Use a service-account credential to create a Meet space and return its URI."""
+    from google.oauth2.service_account import Credentials
+    from google.auth.transport.requests import Request as GRequest
+
+    info = json.loads(sa_json)
+    subject = os.getenv("ORGANIZER_EMAIL", "") or None
+    creds = Credentials.from_service_account_info(info, scopes=_SA_SCOPES, subject=subject)
+    creds.refresh(GRequest())
+
+    req = UReq(
+        "https://meet.googleapis.com/v2/spaces",
+        data=b"{}",
+        headers={
+            "Authorization": f"Bearer {creds.token}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    with urlopen(req) as resp:
+        return json.loads(resp.read())["meetingUri"]
+
 
 def mint_meet_link() -> str:
     """Return a Google Meet URL.
 
-    DEV: a clearly-fake placeholder so the app runs offline.
-    PROD: replace the body with a call to the Meet REST API:
-        POST https://meet.googleapis.com/v2/spaces  (body {})  -> space.meetingUri
-    authorised once via OAuth on the product's Google account, accessType OPEN.
+    Uses the Meet REST API when GOOGLE_MEET_SERVICE_ACCOUNT_JSON is set;
+    falls back to a clearly-fake dev placeholder.
     """
-    if os.getenv("MEET_BACKEND", "dev") == "dev":
-        return f"https://meet.google.com/dev-{uuid.uuid4().hex[:10]}"
-    raise NotImplementedError("Wire up Meet REST API spaces.create here.")
+    sa_json = os.getenv("GOOGLE_MEET_SERVICE_ACCOUNT_JSON", "").strip()
+    if sa_json:
+        try:
+            return _create_meet_space(sa_json)
+        except Exception as exc:
+            print(f"[meet] real link failed ({exc}); using placeholder")
+    return f"https://meet.google.com/dev-{uuid.uuid4().hex[:10]}"
 
 
 def maps_url(where_type: str, where_text: str, place_id: str | None = None) -> str | None:

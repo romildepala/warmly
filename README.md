@@ -20,6 +20,28 @@ keen and neither objects — and nobody learns who said what.
   written by a button press (POST), so corporate link-scanners can't vote for you.
 - **Reminders**: nudges at ~24h and ~2h, only to people who haven't voted.
 
+## Calendar merge (new)
+
+`calmerge/` combines all your calendars (personal, work, client accounts via a
+private link or Calendly) into one calendar you subscribe to in Google
+Calendar, and finds free time across all of them. Plain-English setup:
+[CALENDAR_SETUP.md](CALENDAR_SETUP.md). Commands for an operator agent:
+[AGENT_RUNBOOK.md](AGENT_RUNBOOK.md).
+
+```bash
+python -m calmerge check    # is every calendar readable?
+python -m calmerge sync     # build out/merged.ics
+python -m calmerge free     # free time across everything
+python test_calmerge.py     # offline test
+python test_booking.py      # offline test of /me and /book
+```
+
+Two views: `/me/<token>` (private, everything) and `/book/<slug>` (public, one link per
+email, free slots only; bookings become Warmly meetings).
+
+```bash
+```
+
 ## Run
 
 ```bash
@@ -64,6 +86,7 @@ Set the env vars in `.env.example`, then:
 | `meet_maps.py` | Meet link minting + keyless Maps URLs |
 | `store.py` | SQLite storage (two tables) |
 | `reminders.py` | 24h / 2h nudge sweep |
+| `calmerge/` | Calendar merge: readers, merged .ics, free-time search |
 
 ## Known simplifications (fine for MVP)
 

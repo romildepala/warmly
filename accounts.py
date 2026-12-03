@@ -1,0 +1,907 @@
+"""Accounts: other people can sign in and use Schrödinger's Meeting with their own
+calendars. Added by calendar_web.register(), so app.py needs no change.
+
+  /login                    sign in with an emailed link (or Google, when set up)
+  /auth/google[/callback]   "Sign in with Google" + "Connect Google Calendar"
+                            (needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)
+  /app                      your private portal: links, meeting types, calendars, hours
+  /<handle>                 your public page, listing your meeting types
+  /<handle>/<slug>          book one meeting type
+  /privacy, /terms
+
+Calendars are only read for busy/free times. Romil's original setup
+(calendars.toml, /book/<slug>, /me/<token>) is untouched.
+"""
+import html
+import json
+import os
+import re
+import secrets
+import time as _time
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, available_timezones
+
+from fastapi import Form, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+
+import calendar_ui as ui
+import store
+from calmerge.model import Busy
+
+COOKIE = "sm_session"
+RESERVED = {
+    "book", "b", "me", "v", "cal", "confirm", "new", "meetings", "login", "logout", "auth", "app",
+    "privacy", "terms", "tasks", "embed.js", "static", "api", "admin", "help", "about", "pricing",
+    "signup", "settings", "u", "hi", "www", "mail", "support", "favicon.ico", "robots.txt",
+    "schrodinger", "schrodingers-meeting", "onlyifkeen", "team", "blog", "docs", "status",
+}
+GOOGLE_SCOPES = "openid email profile https://www.googleapis.com/auth/calendar.freebusy"
+COMMON_ZONES = ["Europe/London", "Europe/Dublin", "Europe/Lisbon", "Europe/Paris", "Europe/Berlin",
+                "Europe/Madrid", "Europe/Amsterdam", "Europe/Stockholm", "Europe/Athens",
+                "Africa/Johannesburg", "Asia/Dubai", "Asia/Kolkata", "Asia/Singapore", "Asia/Hong_Kong",
+                "Asia/Tokyo", "Australia/Sydney", "Pacific/Auckland", "America/New_York",
+                "America/Chicago", "America/Denver", "America/Los_Angeles", "America/Toronto",
+                "America/Sao_Paulo", "America/Mexico_City", "UTC"]
+DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+esc = ui.esc
+
+
+MS_SCOPES = "openid email profile offline_access User.Read Calendars.ReadBasic"
+MS_AUTH = "https://login.microsoftonline.com/common/oauth2/v2.0"
+
+
+def microsoft_ready():
+    return bool(os.getenv("MS_CLIENT_ID") and os.getenv("MS_CLIENT_SECRET"))
+
+
+def google_ready():
+    return bool(os.getenv("GOOGLE_CLIENT_ID") and os.getenv("GOOGLE_CLIENT_SECRET"))
+
+
+def _http_json(url, data=None, headers=None, form=False):
+    body = None
+    hdrs = dict(headers or {})
+    if data is not None:
+        if form:
+            body = urllib.parse.urlencode(data).encode()
+            hdrs["Content-Type"] = "application/x-www-form-urlencoded"
+        else:
+            body = json.dumps(data).encode()
+            hdrs["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=body, headers=hdrs)
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read() or b"{}")
+
+
+# ---------------------------------------------------------------- busy times
+_busy_cache = {}  # user id -> (monotonic time, [Busy])
+BUSY_TTL = int(os.getenv("USER_BUSY_TTL_SEC", "300"))
+
+
+def google_access_token(refresh_token):
+    tok = _http_json("https://oauth2.googleapis.com/token", {
+        "client_id": os.getenv("GOOGLE_CLIENT_ID", ""), "client_secret": os.getenv("GOOGLE_CLIENT_SECRET", ""),
+        "refresh_token": refresh_token, "grant_type": "refresh_token"}, form=True)
+    return tok["access_token"]
+
+
+def google_busy(cal, start, end):
+    access = google_access_token(cal["refresh_token"])
+    res = _http_json("https://www.googleapis.com/calendar/v3/freeBusy",
+                     {"timeMin": start.isoformat().replace("+00:00", "Z"),
+                      "timeMax": end.isoformat().replace("+00:00", "Z"), "items": [{"id": "primary"}]},
+                     headers={"Authorization": f"Bearer {access}"})
+    out = []
+    for c in res.get("calendars", {}).values():
+        for b in c.get("busy", []):
+            out.append(Busy(datetime.fromisoformat(b["start"].replace("Z", "+00:00")),
+                            datetime.fromisoformat(b["end"].replace("Z", "+00:00")), cal["label"] or "Google"))
+    return out
+
+
+def microsoft_access_token(cal):
+    tok = _http_json(f"{MS_AUTH}/token", {
+        "client_id": os.getenv("MS_CLIENT_ID", ""), "client_secret": os.getenv("MS_CLIENT_SECRET", ""),
+        "refresh_token": cal["refresh_token"], "grant_type": "refresh_token", "scope": MS_SCOPES}, form=True)
+    if tok.get("refresh_token") and tok["refresh_token"] != cal["refresh_token"] and cal["id"]:
+        store.set_calendar_token(cal["id"], tok["refresh_token"])
+    return tok["access_token"]
+
+
+def _ms_time(d):
+    # Graph returns e.g. "2026-12-09T10:30:00.0000000" in the zone we ask for (UTC)
+    return datetime.fromisoformat(d["dateTime"][:19]).replace(tzinfo=timezone.utc)
+
+
+def microsoft_busy(cal, start, end):
+    access = microsoft_access_token(cal)
+    q = urllib.parse.urlencode({
+        "startDateTime": start.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "endDateTime": end.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "$select": "start,end,showAs,isCancelled", "$top": "200"})
+    url = "https://graph.microsoft.com/v1.0/me/calendarView?" + q
+    hdrs = {"Authorization": f"Bearer {access}", "Prefer": 'outlook.timezone="UTC"'}
+    out = []
+    for _ in range(20):  # follow pages, capped
+        res = _http_json(url, headers=hdrs)
+        for ev in res.get("value", []):
+            if ev.get("isCancelled") or ev.get("showAs") in ("free", "workingElsewhere"):
+                continue
+            out.append(Busy(_ms_time(ev["start"]), _ms_time(ev["end"]), cal["label"] or "Outlook"))
+        url = res.get("@odata.nextLink")
+        if not url:
+            break
+    return out
+
+
+def read_calendar(cal, start, end):
+    if cal["kind"] == "google":
+        return google_busy(cal, start, end)
+    if cal["kind"] == "microsoft":
+        return microsoft_busy(cal, start, end)
+    from calmerge import sources
+    return sources.read_ics({"name": cal["label"] or "Calendar", "url": cal["url"]}, start, end)
+
+
+def user_busy(user, fresh=False):
+    hit = _busy_cache.get(user["id"])
+    if hit and not fresh and _time.monotonic() - hit[0] < BUSY_TTL:
+        blocks = list(hit[1])
+    else:
+        now = datetime.now(timezone.utc)
+        start, end = now - timedelta(days=1), now + timedelta(days=int(user["days_ahead"] or 21) + 2)
+        blocks = []
+        for cal in store.list_calendars(user["id"]):
+            try:
+                blocks += read_calendar(cal, start, end)
+                if cal["last_error"]:
+                    store.set_calendar_error(cal["id"], "")
+            except Exception as e:  # one broken calendar shouldn't break the page
+                store.set_calendar_error(cal["id"], f"{type(e).__name__}: {e}")
+        _busy_cache[user["id"]] = (_time.monotonic(), blocks)
+        blocks = list(blocks)
+    for m in store.held_meetings_for(user["email"]):
+        blocks.append(Busy(datetime.fromisoformat(m["start_at"]).replace(tzinfo=timezone.utc),
+                           datetime.fromisoformat(m["end_at"]).replace(tzinfo=timezone.utc),
+                           "Schrödinger's Meeting", m["title"]))
+    return blocks
+
+
+def booking_for(user, *, minutes, title):
+    """The settings calcore.bookable_slots needs, for one user."""
+    workdays = [int(x) for x in (user["workdays"] or "1,2,3,4,5").split(",") if x.strip().isdigit()]
+    return {
+        "owner_email": user["email"], "owner_name": user["name"] or user["email"].split("@")[0],
+        "intro": "", "lengths": [int(minutes)], "title": title, "hours": user["hours"] or "09:00-17:00",
+        "workdays": workdays or [1, 2, 3, 4, 5], "min_notice_hours": int(user["min_notice_hours"]),
+        "buffer_min": int(user["buffer_min"]), "days_ahead": int(user["days_ahead"]),
+        "slot_step_min": 15 if int(minutes) < 30 else 30,
+        "_busy": lambda: user_busy(user),
+    }, {"timezone": user["timezone"] or "Europe/London"}
+
+
+# ---------------------------------------------------------------- small helpers
+def handle_problem(handle, me=None):
+    if not store.LINK_NAME_RE.match(handle or ""):
+        return "Use 3 to 40 letters, numbers or dashes"
+    if handle in RESERVED:
+        return "That one's reserved"
+    other = store.get_user_by_handle(handle)
+    if other and (not me or other["id"] != me["id"]):
+        return "Already taken"
+    return ""
+
+
+def valid_zone(z):
+    try:
+        ZoneInfo(z)
+        return True
+    except Exception:
+        return False
+
+
+def zone_options(selected):
+    zones = COMMON_ZONES if selected in COMMON_ZONES else [selected] + COMMON_ZONES
+    return "".join(f"<option{' selected' if z == selected else ''}>{esc(z)}</option>" for z in zones)
+
+
+def register(app, ctx):
+    base_url = lambda: ctx["BASE_URL"]  # noqa: E731
+    ip_hits = {}
+
+    def sender():
+        s = ctx["SENDER"]
+        return getattr(s, "public", None) or s
+
+    def current_user(request):
+        return store.session_user(request.cookies.get(COOKIE))
+
+    def is_https(request):
+        return request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https" \
+            or base_url().startswith("https")
+
+    def signed_in(request, user, to="/app"):
+        r = RedirectResponse(to, status_code=303)
+        r.set_cookie(COOKIE, store.make_session(user["id"]), max_age=30 * 86400, httponly=True,
+                     secure=is_https(request), samesite="lax")
+        return r
+
+    def need_user(request):
+        u = current_user(request)
+        if not u:
+            return None, RedirectResponse("/login", status_code=303)
+        if not u["handle"] and request.url.path != "/app/welcome":
+            return u, RedirectResponse("/app/welcome", status_code=303)
+        return u, None
+
+    def limited(request, key, n, per_sec=3600):
+        now = _time.monotonic()
+        k = (key, ctx["client_ip"](request))
+        hits = [t for t in ip_hits.get(k, []) if now - t < per_sec]
+        if len(hits) >= n:
+            return True
+        ip_hits[k] = hits + [now]
+        return False
+
+    def card(title, inner, *, narrow=True, script=""):
+        return HTMLResponse(ui.page(title, f"<style>{ui.PORTAL_CSS}{ui.APP_CSS}</style><div class=shell>"
+                                    f"<div class='card narrow' style='text-align:left;align-items:stretch'>{inner}</div></div>",
+                                    script=script))
+
+    def nav_html(user, active):
+        tabs = [("/app", "Links"), ("/app/types", "Meeting types"), ("/app/calendars", "Calendars"),
+                ("/app/settings", "Hours & profile")]
+        nav = ("<nav class=appnav><a class=brand href='/app'>Schr&ouml;dinger&rsquo;s Meeting</a>"
+               + "".join(f"<a class='tab{' on' if href == active else ''}' href='{href}'>{label}</a>"
+                         for href, label in tabs)
+               + f"<span class=grow></span><span class=who>{esc(user['email'])}</span>"
+               "<form method=post action='/logout'><button class=sbtn>Sign out</button></form></nav>")
+        if not store.list_calendars(user["id"]) and active != "/app/calendars":
+            nav += ("<div class=warnbox>No calendar connected yet, so every time in your hours looks free. "
+                    "<a href='/app/calendars'>Connect a calendar &rarr;</a></div>")
+        return nav
+
+    def app_page(user, active, title, inner, *, script="", notice="", error=""):
+        nav = nav_html(user, active)
+        top = ""
+        msg = (f"<div class=perr>{esc(error)}</div>" if error else "") + (f"<div class=pok>{esc(notice)}</div>" if notice else "")
+        body = (f"<style>{ui.PORTAL_CSS}{ui.APP_CSS}</style><div class=shell><div class=portal>{nav}{top}{msg}"
+                f"<div class=ptop><div><h1>{esc(title)}</h1></div></div>{inner}{ui.FOOT}</div></div>")
+        return HTMLResponse(ui.page(title, body, script=ui.PORTAL_JS + script))
+
+    def publink(user):
+        url = f"{base_url()}/{user['handle']}"
+        return (f"<div class=publink><span>Your page:</span><code>{esc(url.split('://')[-1])}</code>"
+                f"<span class=grow></span><a class=sbtn style='display:inline-flex;align-items:center;text-decoration:none' "
+                f"href='/{esc(user['handle'])}' target=_blank>Open</a>"
+                f"<button type=button class='sbtn go' data-copy='{esc(url)}'>Copy</button></div>")
+
+    # ------------------------------------------------------------ public pages: privacy/terms
+    # Google Search Console ownership files (proves we own the site, needed for
+    # Google sign-in branding). Extra names can be added via GOOGLE_SITE_FILES.
+    site_files = {"googlea11364baadeafab1.html"} | {
+        f.strip() for f in os.getenv("GOOGLE_SITE_FILES", "").split(",") if f.strip()}
+
+    @app.get("/{fname}.html")
+    def google_site_file(fname: str):
+        name = fname + ".html"
+        if name not in site_files:
+            return Response("Not found", status_code=404, media_type="text/plain")
+        return Response(f"google-site-verification: {name}", media_type="text/html")
+
+    @app.get("/privacy", response_class=HTMLResponse)
+    def privacy():
+        return card("Privacy", ui_privacy(), narrow=False)
+
+    @app.get("/terms", response_class=HTMLResponse)
+    def terms():
+        return card("Terms", ui_terms(), narrow=False)
+
+    # ------------------------------------------------------------ sign in
+    def google_button(label, href="/auth/google"):
+        if not google_ready():
+            return ""
+        return (f"<a class=gbtn href='{href}'><svg viewBox='0 0 24 24'><path fill='#4285F4' d='M22.5 12.2c0-.8-.1-1.5-.2-2.2H12v4.2h5.9a5 5 0 0 1-2.2 3.3v2.7h3.5c2.1-1.9 3.3-4.7 3.3-8z'/>"
+                "<path fill='#34A853' d='M12 23c3 0 5.5-1 7.2-2.7l-3.5-2.7c-1 .7-2.2 1-3.7 1-2.9 0-5.3-1.9-6.2-4.5H2.2v2.8A11 11 0 0 0 12 23z'/>"
+                "<path fill='#FBBC05' d='M5.8 14.1a6.6 6.6 0 0 1 0-4.2V7.1H2.2a11 11 0 0 0 0 9.8z'/>"
+                "<path fill='#EA4335' d='M12 5.4c1.6 0 3.1.6 4.2 1.7l3.1-3.1A11 11 0 0 0 2.2 7.1l3.6 2.8C6.7 7.3 9.1 5.4 12 5.4z'/></svg>"
+                f"{esc(label)}</a>")
+
+    @app.get("/login", response_class=HTMLResponse)
+    def login_page(request: Request, error: str = ""):
+        if current_user(request):
+            return RedirectResponse("/app", status_code=303)
+        g = google_button("Continue with Google")
+        inner = ("<h1>Get your booking page</h1><p class=note style='margin-top:0'>Sign in or create an account. "
+                 "Free, and no password to remember.</p>"
+                 + (f"<div class=perr>{esc(error)}</div>" if error else "")
+                 + (g + "<div class=or>or</div>" if g else "")
+                 + "<form method=post action='/login' style='max-width:none'>"
+                 "<label for=e>Your email</label><input id=e name=email type=email autocomplete=email required>"
+                 "<input name=website style='display:none' tabindex=-1 autocomplete=off>"
+                 "<button class=btn type=submit style='width:100%'>Email me a sign-in link</button></form>"
+                 "<p class=note>By signing in you agree to the <a href='/terms'>terms</a> and "
+                 "<a href='/privacy'>privacy policy</a>.</p>")
+        return card("Sign in", inner)
+
+    @app.post("/login", response_class=HTMLResponse)
+    def login_send(request: Request, email: str = Form(...), website: str = Form("")):
+        email = email.strip().lower()
+        if website or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+            return login_page(request, error="Please check the email address.")
+        since = (datetime.utcnow() - timedelta(hours=1)).isoformat()
+        if limited(request, "login", 10) or store.count_login_codes_since(email, since) >= 5:
+            return login_page(request, error="Too many sign-in emails. Please wait an hour and try again.")
+        token = store.make_login_code(email)
+        link = f"{base_url()}/login/{token}"
+        text = (f"Here's your sign-in link for Schrödinger's Meeting:\n\n{link}\n\n"
+                "It works once and expires in 30 minutes. If you didn't ask for this, ignore this email.\n")
+        body_html = ("<div style='font-family:Inter,system-ui,sans-serif;font-size:15px;line-height:1.6;color:#111;max-width:480px'>"
+                     "<p>Here&rsquo;s your sign-in link for Schr&ouml;dinger&rsquo;s Meeting.</p>"
+                     f"<p><a href='{html.escape(link)}' style='display:inline-block;background:#0F7B5F;color:#fff;"
+                     "padding:12px 20px;border-radius:12px;text-decoration:none;font-weight:600'>Sign in</a></p>"
+                     "<p style='color:#6B6B66;font-size:13px'>It works once and expires in 30 minutes. "
+                     "If you didn&rsquo;t ask for this, ignore this email.</p></div>")
+        snd = sender()
+        import inspect
+        kw = {"body_html": body_html} if "body_html" in inspect.signature(snd.send).parameters else {}
+        snd.send(email, "Your sign-in link", text, **kw)
+        return card("Check your email", f"<h1>Check your email</h1><p>We sent a sign-in link to <b>{esc(email)}</b>.</p>"
+                    "<p class=note>It expires in 30 minutes. Check spam if it doesn't arrive.</p>")
+
+    @app.get("/login/{token}", response_class=HTMLResponse)
+    def login_confirm(token: str):
+        # GET never signs in (email scanners open links); the button does.
+        row = store.peek_login_code(token)
+        if not row:
+            return card("Link expired", "<h1>That link has expired</h1><p class=note>Links work once, for 30 minutes.</p>"
+                        "<a class=btn href='/login'>Get a new link</a>")
+        return card("Sign in", f"<h1>Sign in</h1><p>as <b>{esc(row['email'])}</b></p>"
+                    f"<form method=post action='/login/{esc(token)}' style='max-width:none'>"
+                    "<button class=btn type=submit style='width:100%'>Continue</button></form>")
+
+    @app.post("/login/{token}")
+    def login_finish(request: Request, token: str):
+        email = store.use_login_code(token)
+        if not email:
+            return RedirectResponse("/login?error=That+link+has+expired.+Get+a+new+one+below.", status_code=303)
+        user, _ = store.get_or_create_user(email)
+        return signed_in(request, user)
+
+    @app.post("/logout")
+    def logout(request: Request):
+        store.end_session(request.cookies.get(COOKIE))
+        r = RedirectResponse("/", status_code=303)
+        r.delete_cookie(COOKIE)
+        return r
+
+    # ------------------------------------------------------------ Google
+    def redirect_uri(request):
+        host = request.headers.get("host", "")
+        allowed = {urllib.parse.urlparse(base_url()).netloc, "schrodingersmeeting.com", "onlyifkeen.com"}
+        if host in allowed:
+            return f"https://{host}/auth/google/callback"
+        return f"{base_url()}/auth/google/callback"
+
+    @app.get("/auth/google")
+    def google_start(request: Request, connect: str = ""):
+        if not google_ready():
+            return RedirectResponse("/login", status_code=303)
+        state = secrets.token_urlsafe(16)
+        q = urllib.parse.urlencode({
+            "client_id": os.getenv("GOOGLE_CLIENT_ID"), "redirect_uri": redirect_uri(request),
+            "response_type": "code", "scope": GOOGLE_SCOPES, "access_type": "offline",
+            "prompt": "consent", "include_granted_scopes": "true", "state": state})
+        r = RedirectResponse("https://accounts.google.com/o/oauth2/v2/auth?" + q, status_code=303)
+        r.set_cookie("sm_oauth", f"{state}:{'1' if connect else '0'}", max_age=600, httponly=True,
+                     secure=is_https(request), samesite="lax")
+        return r
+
+    @app.get("/auth/google/callback")
+    def google_back(request: Request, code: str = "", state: str = "", error: str = ""):
+        saved = (request.cookies.get("sm_oauth") or ":").split(":")
+        if error or not code or not state or state != saved[0]:
+            return RedirectResponse("/login?error=Google+sign-in+didn't+finish.+Please+try+again.", status_code=303)
+        try:
+            tok = _http_json("https://oauth2.googleapis.com/token", {
+                "code": code, "client_id": os.getenv("GOOGLE_CLIENT_ID"),
+                "client_secret": os.getenv("GOOGLE_CLIENT_SECRET"), "redirect_uri": redirect_uri(request),
+                "grant_type": "authorization_code"}, form=True)
+            info = _http_json("https://openidconnect.googleapis.com/v1/userinfo",
+                              headers={"Authorization": f"Bearer {tok['access_token']}"})
+        except Exception as e:
+            print(f"[auth] google exchange failed: {e}")
+            return RedirectResponse("/login?error=Google+sign-in+failed.+Please+try+again.", status_code=303)
+        if not info.get("email") or not info.get("email_verified", False):
+            return RedirectResponse("/login?error=Your+Google+email+isn't+verified.", status_code=303)
+        me = current_user(request)
+        if not (me and saved[1:] == ["1"]):
+            me, _ = store.get_or_create_user(info["email"], info.get("name", ""))
+            if not me["name"] and info.get("name"):
+                store.update_user(me["id"], name=info["name"][:80])
+        granted = tok.get("scope", "")
+        if tok.get("refresh_token") and "calendar" in granted:
+            store.add_calendar(me["id"], kind="google", label=info["email"].lower(),
+                               refresh_token=tok["refresh_token"])
+            _busy_cache.pop(me["id"], None)
+        r = signed_in(request, me, "/app/calendars?notice=connected" if saved[1:] == ["1"] else "/app")
+        r.delete_cookie("sm_oauth")
+        return r
+
+    # ------------------------------------------------------------ Microsoft (Outlook calendar)
+    # Connect-only: Outlook is never a way to sign in, because Microsoft doesn't
+    # promise the email it gives us is verified. You must already be signed in.
+    def ms_redirect_uri(request):
+        return redirect_uri(request).replace("/auth/google/callback", "/auth/microsoft/callback")
+
+    @app.get("/auth/microsoft")
+    def microsoft_start(request: Request):
+        if not current_user(request):
+            return RedirectResponse("/login", status_code=303)
+        if not microsoft_ready():
+            return RedirectResponse("/app/calendars?error=Outlook+isn't+set+up+yet.", status_code=303)
+        state = secrets.token_urlsafe(16)
+        q = urllib.parse.urlencode({
+            "client_id": os.getenv("MS_CLIENT_ID"), "redirect_uri": ms_redirect_uri(request),
+            "response_type": "code", "response_mode": "query", "scope": MS_SCOPES,
+            "prompt": "select_account", "state": state})
+        r = RedirectResponse(f"{MS_AUTH}/authorize?" + q, status_code=303)
+        r.set_cookie("sm_ms_oauth", state, max_age=600, httponly=True, secure=is_https(request), samesite="lax")
+        return r
+
+    @app.get("/auth/microsoft/callback")
+    def microsoft_back(request: Request, code: str = "", state: str = "", error: str = ""):
+        me = current_user(request)
+        if not me:
+            return RedirectResponse("/login", status_code=303)
+        if error or not code or not state or state != request.cookies.get("sm_ms_oauth"):
+            return RedirectResponse("/app/calendars?error=Outlook+didn't+finish+connecting.+Please+try+again.",
+                                    status_code=303)
+        try:
+            tok = _http_json(f"{MS_AUTH}/token", {
+                "code": code, "client_id": os.getenv("MS_CLIENT_ID"),
+                "client_secret": os.getenv("MS_CLIENT_SECRET"), "redirect_uri": ms_redirect_uri(request),
+                "grant_type": "authorization_code", "scope": MS_SCOPES}, form=True)
+            info = _http_json("https://graph.microsoft.com/v1.0/me?$select=mail,userPrincipalName,displayName",
+                              headers={"Authorization": f"Bearer {tok['access_token']}"})
+        except Exception as e:
+            print(f"[auth] microsoft exchange failed: {e}"[:300])
+            return RedirectResponse("/app/calendars?error=Outlook+connection+failed.+Please+try+again.",
+                                    status_code=303)
+        if not tok.get("refresh_token"):
+            return RedirectResponse("/app/calendars?error=Outlook+didn't+give+lasting+access.+Please+try+again.",
+                                    status_code=303)
+        label = (info.get("mail") or info.get("userPrincipalName") or "Outlook").lower()[:80]
+        store.add_calendar(me["id"], kind="microsoft", label=label, refresh_token=tok["refresh_token"])
+        _busy_cache.pop(me["id"], None)
+        r = RedirectResponse("/app/calendars?notice=connected", status_code=303)
+        r.delete_cookie("sm_ms_oauth")
+        return r
+
+    # ------------------------------------------------------------ first-time setup
+    @app.get("/app/welcome", response_class=HTMLResponse)
+    def welcome(request: Request, error: str = ""):
+        u = current_user(request)
+        if not u:
+            return RedirectResponse("/login", status_code=303)
+        suggestion = store.clean_link_name(u["name"] or u["email"].split("@")[0])[:30]
+        if handle_problem(suggestion, u):
+            suggestion = ""
+        inner = ("<h1>Welcome</h1><p class=note style='margin-top:0'>Two quick things and your booking page is ready.</p>"
+                 + (f"<div class=perr>{esc(error)}</div>" if error else "")
+                 + "<form method=post action='/app/welcome' style='max-width:none'>"
+                 f"<label for=n>Your name</label><input id=n name=name required maxlength=80 value='{esc(u['name'])}'>"
+                 "<label for=h>Your link</label>"
+                 f"<div class=lname><span>{esc(base_url().split('://')[-1])}/</span>"
+                 f"<input id=ln name=handle required maxlength=40 value='{esc(suggestion)}' autocomplete=off></div>"
+                 "<div id=lnmsg class=lnmsg></div>"
+                 "<label for=tz>Your time zone</label>"
+                 f"<select id=tz name=timezone>{zone_options(u['timezone'])}</select>"
+                 "<button class=btn type=submit style='width:100%'>Create my page</button></form>")
+        script = ("const CHECK='/app/handle-check';" + ui.NAME_JS.replace("'\\u2713 /b/'+d.name+' is free'", "'\\u2713 '+d.name+' is free'")
+                  .replace("('/b/'+d.name+': ')", "(d.name+': ')")
+                  + "(function(){const t=Intl.DateTimeFormat().resolvedOptions().timeZone,s=document.getElementById('tz');"
+                    "if(t&&!document.querySelector('#tz option:checked').dataset.user){if(![...s.options].some(o=>o.value===t))"
+                    "{const o=document.createElement('option');o.textContent=t;s.prepend(o)}s.value=t}"
+                    "document.getElementById('ln').dispatchEvent(new Event('input'))})();")
+        return card("Welcome", inner, script=script)
+
+    @app.get("/app/handle-check")
+    def handle_check(request: Request, name: str = ""):
+        u = current_user(request)
+        if not u:
+            return JSONResponse({"ok": False, "reason": "Sign in first", "name": ""}, status_code=401)
+        clean = store.clean_link_name(name)
+        why = handle_problem(clean, u) if clean else "Type a name"
+        return {"name": clean, "ok": not why, "reason": why}
+
+    @app.post("/app/welcome")
+    def welcome_save(request: Request, name: str = Form(...), handle: str = Form(...),
+                     timezone_: str = Form("Europe/London", alias="timezone")):
+        u = current_user(request)
+        if not u:
+            return RedirectResponse("/login", status_code=303)
+        handle = store.clean_link_name(handle)
+        why = handle_problem(handle, u)
+        if why:
+            return welcome(request, error=f"{handle or 'That link'}: {why}")
+        store.update_user(u["id"], name=name.strip()[:80], handle=handle,
+                          timezone=timezone_ if valid_zone(timezone_) else "Europe/London")
+        if not store.list_pages(u["id"], active_only=False):
+            store.add_page(u["id"], slug="intro", title="Intro call", minutes=30)
+            store.add_page(u["id"], slug="quick", title="Quick chat", minutes=15)
+        return RedirectResponse("/app/calendars?notice=welcome", status_code=303)
+
+    # ------------------------------------------------------------ portal: links
+    def user_pages_map(u):
+        return {p["slug"]: {"owner_email": u["email"], "lengths": [p["minutes"]], "label": p["title"]}
+                for p in store.list_pages(u["id"])}
+
+    @app.get("/app", response_class=HTMLResponse)
+    def app_home(request: Request, made: str = "", error: str = "", notice: str = ""):
+        u, redirect = need_user(request)
+        if redirect:
+            return redirect
+        zone = ZoneInfo(u["timezone"] or "Europe/London")
+        upcoming = []
+        for m in store.upcoming_for(u["email"]):
+            other = next((x["email"] for x in m["people"] if x["email"].lower() != u["email"]), "")
+            start = datetime.fromisoformat(m["start_at"]).replace(tzinfo=timezone.utc).astimezone(zone)
+            mins = int((datetime.fromisoformat(m["end_at"]) - datetime.fromisoformat(m["start_at"])).total_seconds() // 60)
+            who = (m.get("initiator_name") or "").strip() if other else ""
+            upcoming.append({"who": who or other or "Someone", "title": m["title"],
+                             "when": f"{start:%a %d %b} · {start:%H:%M} · {mins} min",
+                             "status": "Waiting to confirm" if m["status"] == "pending" else "On"})
+        links = []
+        for l in store.list_links(u["id"]):
+            if l["mode"] == "once":
+                state = "Used" if l["used_at"] else "Once only"
+            elif l["mode"] == "days":
+                state = ("Expired" if not store.link_open(l) else
+                         "Until " + datetime.fromisoformat(l["expires_at"]).strftime("%d %b"))
+            else:
+                state = "Always on"
+            links.append({**l, "state": state, "open": store.link_open(l)})
+        pages = {"me": {"owner_email": u["email"], "lengths": [30]}}
+        html_ = ui.portal_page(
+            action="/app/links", base_url=base_url(), pages=pages, links=links, upcoming=upcoming,
+            made=made, error=error[:200], notice=("Saved. New links will start from these settings."
+                                                  if notice == "defaults" else ""),
+            defaults=store.get_settings(f"u:{u['id']}:"), page_path=lambda sl: f"/{u['handle']}/{sl}",
+            standing_pages=user_pages_map(u), standing_title="Your meeting types",
+            heading="Your booking links", nav=nav_html(u, "/app") + publink(u))
+        return HTMLResponse(html_)
+
+    @app.post("/app/links")
+    def app_make_link(request: Request, slug: str = Form("me"), minutes: int = Form(30),
+                      title: str = Form(""), mode: str = Form("always"), days: int = Form(7),
+                      note: str = Form(""), name: str = Form(""), remember: str = Form("")):
+        u, redirect = need_user(request)
+        if redirect:
+            return redirect
+        if not (5 <= minutes <= 240) or mode not in ("always", "once", "days"):
+            return RedirectResponse("/app", status_code=303)
+        days = max(1, min(days, 90))
+        if remember:
+            store.save_settings({"minutes": minutes, "title": title.strip()[:80], "mode": mode, "days": days},
+                                prefix=f"u:{u['id']}:")
+        name = store.clean_link_name(name)
+        if name:
+            why = store.link_name_problem(name)
+            if why:
+                return RedirectResponse("/app?error=" + urllib.parse.quote(f"/b/{name}: {why}"), status_code=303)
+        if len(store.list_links(u["id"])) >= 200:
+            return RedirectResponse("/app?error=" + urllib.parse.quote("That's 200 links. Remove some first."), status_code=303)
+        code = store.create_link(slug="me", minutes=minutes, title=title.strip()[:80] or f"{minutes} minute call",
+                                 mode=mode, days=days, note=note.strip()[:200], name=name, user_id=u["id"])
+        return RedirectResponse(f"/app?made={code}", status_code=303)
+
+    @app.get("/app/links/check")
+    def app_link_check(request: Request, name: str = ""):
+        if not current_user(request):
+            return JSONResponse({"ok": False, "reason": "Sign in first", "name": ""}, status_code=401)
+        clean = store.clean_link_name(name)
+        why = store.link_name_problem(clean) if clean else "Type a name"
+        return {"name": clean, "ok": not why, "reason": why}
+
+    @app.post("/app/links/{code}/off")
+    def app_link_off(request: Request, code: str):
+        u, redirect = need_user(request)
+        if redirect:
+            return redirect
+        l = store.get_link(code)
+        if l and l.get("user_id") == u["id"]:
+            store.turn_off_link(code)
+        return RedirectResponse("/app", status_code=303)
+
+    @app.post("/app/defaults")
+    def app_defaults(request: Request, minutes: int = Form(30), title: str = Form(""),
+                     mode: str = Form("always"), days: int = Form(7)):
+        u, redirect = need_user(request)
+        if redirect:
+            return redirect
+        if 5 <= minutes <= 240 and mode in ("always", "once", "days"):
+            store.save_settings({"minutes": minutes, "title": title.strip()[:80], "mode": mode,
+                                 "days": max(1, min(days, 90))}, prefix=f"u:{u['id']}:")
+        return RedirectResponse("/app?notice=defaults", status_code=303)
+
+    # ------------------------------------------------------------ portal: meeting types
+    @app.get("/app/types", response_class=HTMLResponse)
+    def app_types(request: Request, error: str = ""):
+        u, redirect = need_user(request)
+        if redirect:
+            return redirect
+        rows = []
+        for p in store.list_pages(u["id"]):
+            path = f"/{u['handle']}/{p['slug']}"
+            url = base_url() + path
+            rows.append(f"<div class=listrow><div><b>{esc(p['title'])}</b> · {p['minutes']} min"
+                        f"<div class=sub>{esc(path)}</div></div><div class=acts style='display:flex;gap:6px'>"
+                        f"<button type=button class=sbtn data-copy='{esc(url)}'>Copy link</button>"
+                        f"<button type=button class=sbtn data-copy='{esc(ui.embed_code(base_url(), path))}'>Website code</button>"
+                        f"<form method=post action='/app/types/{esc(p['id'])}/off' style='margin:0'><button class=sbtn>Remove</button></form>"
+                        "</div></div>")
+        lens = "".join(f"<label><input type=radio name=minutes value={m}{' checked' if m == 30 else ''}><span>{m} min</span></label>"
+                       for m in (15, 20, 30, 45, 60, 90))
+        inner = (publink(u)
+                 + "<div class=panel><h2>Your meeting types</h2><p class=note style='margin-top:0'>Each one has its own link "
+                   "and shows on your page. People pick one and book a time.</p>"
+                 + ("".join(rows) or "<p class=note>None yet.</p>") + "</div>"
+                 "<form class=panel method=post action='/app/types' style='max-width:none'><h2>Add a meeting type</h2>"
+                 "<div class=two><div><label class=t for=tt>Name</label><input id=tt name=title required maxlength=60 placeholder='Coffee chat'></div>"
+                 "<div><label class=t for=sl>Link ending <span style='font-weight:400;color:var(--muted)'>(optional)</span></label>"
+                 f"<div class=lname><span>/{esc(u['handle'])}/</span><input id=sl name=slug maxlength=40 placeholder='coffee'></div></div></div>"
+                 f"<label class=t>Length</label><div class=chips>{lens}</div>"
+                 "<button class=btn type=submit>Add</button></form>")
+        return app_page(u, "/app/types", "Meeting types", inner, error=error)
+
+    @app.post("/app/types")
+    def app_types_add(request: Request, title: str = Form(...), slug: str = Form(""), minutes: int = Form(30)):
+        u, redirect = need_user(request)
+        if redirect:
+            return redirect
+        slug = store.clean_link_name(slug or title)[:40]
+        if not (5 <= minutes <= 240):
+            return app_types(request, error="Pick a length.")
+        if not store.LINK_NAME_RE.match(slug) or slug == "slot":
+            return app_types(request, error="The link ending needs 3 to 40 letters, numbers or dashes.")
+        if store.get_page(u["id"], slug):
+            return app_types(request, error=f"You already have /{u['handle']}/{slug}.")
+        if len(store.list_pages(u["id"])) >= 20:
+            return app_types(request, error="That's 20 meeting types. Remove one first.")
+        store.add_page(u["id"], slug=slug, title=title.strip()[:60], minutes=minutes)
+        return RedirectResponse("/app/types", status_code=303)
+
+    @app.post("/app/types/{pid}/off")
+    def app_types_off(request: Request, pid: str):
+        u, redirect = need_user(request)
+        if redirect:
+            return redirect
+        store.remove_page(u["id"], pid)
+        return RedirectResponse("/app/types", status_code=303)
+
+    # ------------------------------------------------------------ portal: calendars
+    @app.get("/app/calendars", response_class=HTMLResponse)
+    def app_calendars(request: Request, notice: str = "", error: str = ""):
+        u, redirect = need_user(request)
+        if redirect:
+            return redirect
+        rows = []
+        for c in store.list_calendars(u["id"]):
+            kind = {"google": "Google Calendar", "microsoft": "Outlook Calendar"}.get(c["kind"], "Calendar link")
+            err = f"<div class=err>Couldn't read it last time: {esc(c['last_error'][:120])}</div>" if c["last_error"] else ""
+            rows.append(f"<div class=listrow><div><b>{esc(c['label'] or kind)}</b><div class=sub>{kind}</div>{err}</div>"
+                        f"<form method=post action='/app/calendars/{esc(c['id'])}/off' style='margin:0'>"
+                        "<button class=sbtn>Disconnect</button></form></div>")
+        g = google_button("Connect Google Calendar", "/auth/google?connect=1")
+        if microsoft_ready():
+            g += ("<a class=gbtn href='/auth/microsoft'><svg viewBox='0 0 24 24' aria-hidden='true'>"
+                  "<rect x='3' y='5' width='18' height='16' rx='2' fill='none' stroke='#1F6FA8' stroke-width='1.8'/>"
+                  "<path d='M3 10h18M8 3v4M16 3v4' fill='none' stroke='#1F6FA8' stroke-width='1.8'/></svg>"
+                  "Connect Outlook Calendar</a>")
+        notices = {"welcome": "Your page is ready. Now connect your calendar so people only see times you're free.",
+                   "connected": "Connected. Your busy times will now be blocked out.",
+                   "added": "Added. Your busy times will now be blocked out."}
+        inner = ("<div class=panel><h2>Connected calendars</h2><p class=note style='margin-top:0'>We only ever read "
+                 "when you're busy. Your event names and details are never shown to anyone.</p>"
+                 + ("".join(rows) or "<p class=note>None yet.</p>") + "</div>"
+                 + (f"<div class=panel><h2>Connect in one click</h2><p class=note style='margin-top:0'>Google or Outlook. It stays up to date.</p>{g}</div>" if g else "")
+                 + "<form class=panel method=post action='/app/calendars' style='max-width:none'>"
+                 "<h2>Add a calendar link</h2><p class=note style='margin-top:0'>Works with Google, Outlook, iCloud and most others. "
+                 "Paste your calendar's private iCal (.ics) address.</p>"
+                 "<details style='margin:6px 0 4px'><summary style='cursor:pointer;font-size:14px;font-weight:500'>Where do I find it?</summary>"
+                 "<ul class=note style='margin:8px 0 0;padding-left:18px'>"
+                 "<li><b>Google:</b> calendar.google.com &rarr; Settings &rarr; your calendar &rarr; "
+                 "&ldquo;Secret address in iCal format&rdquo;.</li>"
+                 "<li><b>Outlook / Hotmail:</b> outlook.com &rarr; Settings &rarr; Calendar &rarr; Shared calendars &rarr; "
+                 "Publish a calendar &rarr; &ldquo;Can view when I'm busy&rdquo; &rarr; copy the ICS link.</li>"
+                 "<li><b>iCloud:</b> Calendar app &rarr; share the calendar &rarr; Public Calendar &rarr; copy link.</li></ul></details>"
+                 "<div class=two><div><label class=t for=u>Calendar address</label>"
+                 "<input id=u name=url required placeholder='https://calendar.google.com/calendar/ical/.../basic.ics'></div>"
+                 "<div><label class=t for=lb>Name</label><input id=lb name=label maxlength=60 placeholder='Work'></div></div>"
+                 "<button class=btn type=submit>Add calendar</button></form>")
+        return app_page(u, "/app/calendars", "Calendars", inner, notice=notices.get(notice, ""), error=error)
+
+    @app.post("/app/calendars")
+    def app_calendars_add(request: Request, url: str = Form(...), label: str = Form("")):
+        u, redirect = need_user(request)
+        if redirect:
+            return redirect
+        url = url.strip()
+        if url.startswith("webcal://"):
+            url = "https://" + url[len("webcal://"):]
+        parsed = urllib.parse.urlparse(url)
+        if parsed.scheme != "https" or not parsed.netloc or re.match(r"^(localhost|127\.|10\.|192\.168\.|169\.254\.|\[)", parsed.netloc):
+            return app_calendars(request, error="That doesn't look like a calendar link. It should start with https://")
+        if len(store.list_calendars(u["id"])) >= 10:
+            return app_calendars(request, error="That's 10 calendars. Disconnect one first.")
+        now = datetime.now(timezone.utc)
+        try:
+            read_calendar({"kind": "ics", "label": label or "Calendar", "url": url}, now, now + timedelta(days=7))
+        except Exception:
+            return app_calendars(request, error="We couldn't read that link. Check it's the private iCal (.ics) address.")
+        store.add_calendar(u["id"], kind="ics", label=label.strip()[:60] or parsed.netloc, url=url)
+        _busy_cache.pop(u["id"], None)
+        return RedirectResponse("/app/calendars?notice=added", status_code=303)
+
+    @app.post("/app/calendars/{cid}/off")
+    def app_calendars_off(request: Request, cid: str):
+        u, redirect = need_user(request)
+        if redirect:
+            return redirect
+        store.remove_calendar(u["id"], cid)
+        _busy_cache.pop(u["id"], None)
+        return RedirectResponse("/app/calendars", status_code=303)
+
+    # ------------------------------------------------------------ portal: hours & profile
+    @app.get("/app/settings", response_class=HTMLResponse)
+    def app_settings(request: Request, notice: str = "", error: str = ""):
+        u, redirect = need_user(request)
+        if redirect:
+            return redirect
+        start, _, end = (u["hours"] or "09:00-17:00").partition("-")
+        on = {int(x) for x in (u["workdays"] or "").split(",") if x.strip().isdigit()}
+        days = "".join(f"<label><input type=checkbox name=workdays value={i}{' checked' if i in on else ''}><span>{d}</span></label>"
+                       for i, d in enumerate(DAYS, 1))
+        inner = ("<form class=panel method=post action='/app/settings' style='max-width:none'>"
+                 "<h2>Profile</h2><div class=two>"
+                 f"<div><label class=t for=n>Your name</label><input id=n name=name required maxlength=80 value='{esc(u['name'])}'></div>"
+                 f"<div><label class=t for=ln>Your link</label><div class=lname><span>{esc(base_url().split('://')[-1])}/</span>"
+                 f"<input id=ln name=handle required maxlength=40 value='{esc(u['handle'])}' autocomplete=off></div>"
+                 "<div id=lnmsg class=lnmsg></div></div></div>"
+                 "<h2 style='margin-top:28px'>When people can book you</h2>"
+                 f"<label class=t>Days</label><div class=days7>{days}</div>"
+                 "<div class=two>"
+                 f"<div><label class=t for=hs>From</label><input id=hs name=start type=time value='{esc(start)}'></div>"
+                 f"<div><label class=t for=he>Until</label><input id=he name=end type=time value='{esc(end)}'></div></div>"
+                 f"<label class=t for=tz>Time zone</label><select id=tz name=timezone>{zone_options(u['timezone'])}</select>"
+                 "<div class=two>"
+                 f"<div><label class=t for=mn>Minimum notice (hours)</label><input id=mn name=min_notice_hours type=number min=0 max=336 value={int(u['min_notice_hours'])}></div>"
+                 f"<div><label class=t for=bf>Gap between meetings (minutes)</label><input id=bf name=buffer_min type=number min=0 max=120 value={int(u['buffer_min'])}></div></div>"
+                 f"<label class=t for=da>How far ahead people can book (days)</label><input id=da name=days_ahead type=number min=1 max=90 value={int(u['days_ahead'])}>"
+                 "<button class=btn type=submit>Save</button></form>")
+        script = "const CHECK='/app/handle-check';" + ui.NAME_JS.replace("'\\u2713 /b/'+d.name+' is free'", "'\\u2713 '+d.name+' is free'").replace("('/b/'+d.name+': ')", "(d.name+': ')")
+        return app_page(u, "/app/settings", "Hours & profile", inner, script=script,
+                        notice="Saved." if notice == "saved" else "", error=error)
+
+    @app.post("/app/settings")
+    def app_settings_save(request: Request, name: str = Form(...), handle: str = Form(...),
+                          start: str = Form("09:00"), end: str = Form("17:00"),
+                          timezone_: str = Form("Europe/London", alias="timezone"),
+                          workdays: list[str] = Form([]), min_notice_hours: int = Form(12),
+                          buffer_min: int = Form(15), days_ahead: int = Form(21)):
+        u, redirect = need_user(request)
+        if redirect:
+            return redirect
+        handle = store.clean_link_name(handle)
+        why = handle_problem(handle, u)
+        if why:
+            return app_settings(request, error=f"{handle or 'That link'}: {why}")
+        if not (re.match(r"^\d\d:\d\d$", start) and re.match(r"^\d\d:\d\d$", end) and start < end):
+            return app_settings(request, error="Check your hours: 'until' must be after 'from'.")
+        days = sorted({int(d) for d in workdays if d.isdigit() and 1 <= int(d) <= 7})
+        if not days:
+            return app_settings(request, error="Pick at least one day.")
+        store.update_user(u["id"], name=name.strip()[:80], handle=handle, hours=f"{start}-{end}",
+                          timezone=timezone_ if valid_zone(timezone_) else u["timezone"],
+                          workdays=",".join(map(str, days)), min_notice_hours=max(0, min(min_notice_hours, 336)),
+                          buffer_min=max(0, min(buffer_min, 120)), days_ahead=max(1, min(days_ahead, 90)))
+        return RedirectResponse("/app/settings?notice=saved", status_code=303)
+
+    # ------------------------------------------------------------ public booking for users
+    def resolve_user(handle, slug):
+        u = store.get_user_by_handle(handle)
+        p = store.get_page(u["id"], slug) if u else None
+        if not p:
+            return None
+        booking, settings = booking_for(u, minutes=p["minutes"], title=p["title"])
+        return booking, settings, f"/{u['handle']}/{p['slug']}", None
+
+    def resolve_user_link(link):
+        u = store.get_user(link["user_id"])
+        if not u or not u["handle"]:
+            return None
+        return booking_for(u, minutes=link["minutes"], title=link["title"])
+
+    ctx.update(resolve_user=resolve_user, resolve_user_link=resolve_user_link)
+
+    @app.get("/{handle}", response_class=HTMLResponse)
+    def profile(handle: str, embed: str = ""):
+        u = store.get_user_by_handle(handle.lower())
+        if not u or handle.lower() in RESERVED:
+            return HTMLResponse(ui.message_page("Not found", "Page not found", "Check the link you were sent."),
+                                status_code=404)
+        look = {"embed": embed == "1", "theme": ""}
+        q = ui.look_query(look)
+        items = "".join(
+            f"<a class=typecard href='/{esc(u['handle'])}/{esc(p['slug'])}{('?' + q.lstrip('&')) if q else ''}'>"
+            f"<b>{esc(p['title'])}</b><span>{p['minutes']} min</span></a>" for p in store.list_pages(u["id"]))
+        name = u["name"] or u["handle"]
+        body = ("<style>.typecard{display:flex;justify-content:space-between;align-items:center;border:1px solid var(--line);"
+                "border-radius:14px;padding:18px 20px;text-decoration:none;margin-top:10px;background:#fff}"
+                ".typecard:hover{border-color:var(--ink)}.typecard span{color:var(--muted);font-size:14px}</style>"
+                "<div class=shell><div style='width:100%;max-width:560px'><div class='card narrow' style='text-align:left;align-items:stretch;max-width:none'>"
+                f"<div class=avatar>{esc(name[:1].upper())}</div><div class=owner>{esc(name)}</div>"
+                "<h1>Book a time</h1>"
+                + (items or "<p class=note>No meeting types yet.</p>")
+                + "<div class=keen style='margin-top:22px'><b>Only if you&rsquo;re both keen</b>After booking, you each answer "
+                  "privately. If either of you says no, it quietly cancels for both.</div></div>" + ui.FOOT + "</div></div>")
+        return HTMLResponse(ui.page(f"Book {name}", body, look=look))
+
+    @app.get("/{handle}/{slug}", response_class=HTMLResponse)
+    def user_pick(handle: str, slug: str, len: int = 0, embed: str = "", theme: str = ""):
+        if handle.lower() in RESERVED:
+            return ctx["closed_page"]()
+        return ctx["show_pick"]("user", (handle.lower(), slug.lower()), len, embed, theme)
+
+    @app.get("/{handle}/{slug}/slot", response_class=HTMLResponse)
+    def user_form(handle: str, slug: str, start: str, len: int = 30, embed: str = "", theme: str = ""):
+        if handle.lower() in RESERVED:
+            return ctx["closed_page"]()
+        return ctx["show_form"]("user", (handle.lower(), slug.lower()), start, len, embed, theme)
+
+    @app.post("/{handle}/{slug}", response_class=HTMLResponse)
+    def user_submit(request: Request, handle: str, slug: str, start: str = Form(...), length: int = Form(30),
+                    name: str = Form(...), email: str = Form(...), title: str = Form(""),
+                    where_type: str = Form("video"), where_text: str = Form(""),
+                    embed: str = Form(""), theme: str = Form("")):
+        if handle.lower() in RESERVED:
+            return ctx["closed_page"]()
+        r = ctx["do_submit"]("user", (handle.lower(), slug.lower()), request, start, length, name, email,
+                             title, where_type, where_text, embed, theme)
+        u = store.get_user_by_handle(handle.lower())
+        if u:
+            _busy_cache.pop(u["id"], None)
+        return r
+
+
+# ---------------------------------------------------------------- policy pages
+def ui_privacy():
+    return """<div class=prose><h1>Privacy</h1><p class=note>Last updated 29 November 2026</p>
+<p>Schr&ouml;dinger&rsquo;s Meeting (schrodingersmeeting.com and onlyifkeen.com) is run by MVRX Labs. This page explains what we keep and why, in plain words.</p>
+<h2>What we keep</h2><ul>
+<li><b>Your account:</b> your email address, your name, your link and your booking settings.</li>
+<li><b>Your calendars:</b> if you connect Google Calendar or Outlook Calendar, we keep a token that lets us ask Google or Microsoft when you are <b>busy or free</b>. We never see the names, guests or details of your events. If you paste a calendar link instead, we keep that link and read it only to find your busy times.</li>
+<li><b>Meetings booked through us:</b> the time, the title, where it is, the two people&rsquo;s names and emails, and each person&rsquo;s private answer to &ldquo;still keen?&rdquo;.</li></ul>
+<h2>What we do with it</h2><ul>
+<li>Show people the times you are free, without showing what you are doing at other times.</li>
+<li>Send calendar invites, &ldquo;still keen?&rdquo; emails, reminders and cancellations.</li>
+<li>Stop abuse (for example, limits on how many bookings one email can make).</li></ul>
+<p>We don&rsquo;t sell your data, show ads, or share it with anyone except the services that run the site (hosting on Replit, email through Google Workspace).</p>
+<h2>Each person&rsquo;s answer is private</h2><p>Nobody, including the other person, can see how you answered. They only see whether the meeting is on or off.</p>
+<h2>Google user data</h2><p>Our use of information received from Google APIs follows the Google API Services User Data Policy, including the Limited Use requirements. We only request permission to see your free/busy times and your basic profile (name and email), and we use them only to run your booking page.</p>
+<h2>Deleting your data</h2><p>You can disconnect any calendar at any time from your Calendars page, or remove access in your Google or Microsoft account settings. To delete your account and everything linked to it, email hi@schrodingersmeeting.com and we&rsquo;ll do it within 30 days.</p>
+<h2>Contact</h2><p>hi@schrodingersmeeting.com</p></div>"""
+
+
+def ui_terms():
+    return """<div class=prose><h1>Terms</h1><p class=note>Last updated 29 November 2026</p>
+<p>By using Schr&ouml;dinger&rsquo;s Meeting you agree to these terms.</p><ul>
+<li>It&rsquo;s a free service, provided as it is, with no guarantee it will always be available or error-free. Please keep your own calendar as the record of what you&rsquo;ve agreed to.</li>
+<li>Only connect calendars and use email addresses that are yours to use.</li>
+<li>Don&rsquo;t use it to spam people, harass anyone, or book meetings people haven&rsquo;t asked for. We may remove accounts or links that are misused.</li>
+<li>Meetings cancel when either person says no. That is how the service works, and we aren&rsquo;t responsible for meetings that do or don&rsquo;t happen.</li>
+<li>We may change these terms. If we make a big change we&rsquo;ll say so on the site.</li></ul>
+<p>Questions: hi@schrodingersmeeting.com</p></div>"""

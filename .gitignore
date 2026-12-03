@@ -17,3 +17,7 @@ venv/
 
 # OS
 .DS_Store
+
+# Calendar merge: private links + generated output
+calendars.toml
+out/
