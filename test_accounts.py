@@ -152,6 +152,64 @@ gu = store.get_user_by_email("gee@gmail.com")
 check(gu and r.headers["location"] == "/app", "Google creates the account and signs in")
 check([x["kind"] for x in store.list_calendars(gu["id"])] == ["google"], "Google calendar connected at sign-up")
 
+# --- Outlook (Microsoft) calendar connect
+os.environ.update({"MS_CLIENT_ID": "mscid", "MS_CLIENT_SECRET": "mssecret"})
+ms_calls = []
+
+
+def fake_ms(url, data=None, headers=None, form=False):
+    ms_calls.append((url, data))
+    if url.endswith("/token"):
+        return {"access_token": "at", "refresh_token": "rt-" + str(len(ms_calls))}
+    if "/me?" in url:
+        return {"mail": "Pat@Hotmail.com", "displayName": "Pat"}
+    if "calendarView" in url and "page2" not in url:
+        return {"value": [
+            {"start": {"dateTime": "2026-12-09T10:30:00.0000000"}, "end": {"dateTime": "2026-12-09T11:00:00.0000000"},
+             "showAs": "busy", "isCancelled": False},
+            {"start": {"dateTime": "2026-12-09T12:00:00.0000000"}, "end": {"dateTime": "2026-12-09T13:00:00.0000000"},
+             "showAs": "free", "isCancelled": False}],
+            "@odata.nextLink": "https://graph.microsoft.com/v1.0/me/calendarView?page2"}
+    if "page2" in url:
+        return {"value": [
+            {"start": {"dateTime": "2026-12-10T09:00:00.0000000"}, "end": {"dateTime": "2026-12-10T09:30:00.0000000"},
+             "showAs": "tentative", "isCancelled": False},
+            {"start": {"dateTime": "2026-12-10T15:00:00.0000000"}, "end": {"dateTime": "2026-12-10T16:00:00.0000000"},
+             "showAs": "busy", "isCancelled": True}]}
+    return {}
+
+
+accounts._http_json = fake_ms
+store.update_user(gu["id"], handle="gee")
+anon = TestClient(webapp.app, base_url="https://testserver")
+check(anon.get("/auth/microsoft", follow_redirects=False).headers["location"] == "/login",
+      "Outlook connect needs you signed in (it is never a way to sign in)")
+check("Connect Outlook Calendar" in g.get("/app/calendars").text, "calendars page shows Connect Outlook")
+r = g.get("/auth/microsoft", follow_redirects=False)
+loc = r.headers["location"]
+check(loc.startswith("https://login.microsoftonline.com/common/") and "Calendars.ReadBasic" in loc
+      and "Calendars.Read+" not in loc and "auth%2Fmicrosoft%2Fcallback" in loc,
+      "Outlook asks only for basic calendar access, back to our callback")
+mstate = re.search(r"state=([^&]+)", loc).group(1)
+check(g.get("/auth/microsoft/callback?code=x&state=wrong", follow_redirects=False).headers["location"]
+      .startswith("/app/calendars?error"), "Outlook: wrong state refused")
+r = g.get(f"/auth/microsoft/callback?code=x&state={mstate}", follow_redirects=False)
+mcal = [x for x in store.list_calendars(gu["id"]) if x["kind"] == "microsoft"]
+check(r.headers["location"] == "/app/calendars?notice=connected" and len(mcal) == 1
+      and mcal[0]["label"] == "pat@hotmail.com", "Outlook connected and named by its email")
+check("Outlook Calendar" in g.get("/app/calendars").text, "connected Outlook listed")
+ms_calls.clear()
+blocks = accounts.microsoft_busy(dict(mcal[0]), datetime(2026, 12, 8, tzinfo=timezone.utc),
+                                 datetime(2026, 12, 12, tzinfo=timezone.utc))
+check([(b.start.hour, b.start.minute) for b in blocks] == [(10, 30), (9, 0)],
+      "Outlook busy: busy + tentative count, free and cancelled don't, all pages read")
+check(blocks[0].start.tzinfo is not None and blocks[0].start.utcoffset() == timedelta(0), "Outlook times are UTC")
+newtok = [x for x in store.list_calendars(gu["id"]) if x["kind"] == "microsoft"][0]["refresh_token"]
+check(newtok == "rt-1", "Outlook's renewed sign-in token is saved")
+g.get(f"/auth/microsoft/callback?code=x&state={mstate}", follow_redirects=False)
+check(len([x for x in store.list_calendars(gu["id"]) if x["kind"] == "microsoft"]) == 1,
+      "reconnecting the same Outlook replaces it, no duplicate")
+
 # --- pages
 check("Google API Services User Data Policy" in c.get("/privacy").text and c.get("/terms").status_code == 200,
       "privacy and terms pages")

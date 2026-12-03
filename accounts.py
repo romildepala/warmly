@@ -48,6 +48,14 @@ DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 esc = ui.esc
 
 
+MS_SCOPES = "openid email profile offline_access User.Read Calendars.ReadBasic"
+MS_AUTH = "https://login.microsoftonline.com/common/oauth2/v2.0"
+
+
+def microsoft_ready():
+    return bool(os.getenv("MS_CLIENT_ID") and os.getenv("MS_CLIENT_SECRET"))
+
+
 def google_ready():
     return bool(os.getenv("GOOGLE_CLIENT_ID") and os.getenv("GOOGLE_CLIENT_SECRET"))
 
@@ -93,9 +101,46 @@ def google_busy(cal, start, end):
     return out
 
 
+def microsoft_access_token(cal):
+    tok = _http_json(f"{MS_AUTH}/token", {
+        "client_id": os.getenv("MS_CLIENT_ID", ""), "client_secret": os.getenv("MS_CLIENT_SECRET", ""),
+        "refresh_token": cal["refresh_token"], "grant_type": "refresh_token", "scope": MS_SCOPES}, form=True)
+    if tok.get("refresh_token") and tok["refresh_token"] != cal["refresh_token"] and cal["id"]:
+        store.set_calendar_token(cal["id"], tok["refresh_token"])
+    return tok["access_token"]
+
+
+def _ms_time(d):
+    # Graph returns e.g. "2026-12-09T10:30:00.0000000" in the zone we ask for (UTC)
+    return datetime.fromisoformat(d["dateTime"][:19]).replace(tzinfo=timezone.utc)
+
+
+def microsoft_busy(cal, start, end):
+    access = microsoft_access_token(cal)
+    q = urllib.parse.urlencode({
+        "startDateTime": start.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "endDateTime": end.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "$select": "start,end,showAs,isCancelled", "$top": "200"})
+    url = "https://graph.microsoft.com/v1.0/me/calendarView?" + q
+    hdrs = {"Authorization": f"Bearer {access}", "Prefer": 'outlook.timezone="UTC"'}
+    out = []
+    for _ in range(20):  # follow pages, capped
+        res = _http_json(url, headers=hdrs)
+        for ev in res.get("value", []):
+            if ev.get("isCancelled") or ev.get("showAs") in ("free", "workingElsewhere"):
+                continue
+            out.append(Busy(_ms_time(ev["start"]), _ms_time(ev["end"]), cal["label"] or "Outlook"))
+        url = res.get("@odata.nextLink")
+        if not url:
+            break
+    return out
+
+
 def read_calendar(cal, start, end):
     if cal["kind"] == "google":
         return google_busy(cal, start, end)
+    if cal["kind"] == "microsoft":
+        return microsoft_busy(cal, start, end)
     from calmerge import sources
     return sources.read_ics({"name": cal["label"] or "Calendar", "url": cal["url"]}, start, end)
 
@@ -385,6 +430,56 @@ def register(app, ctx):
         r.delete_cookie("sm_oauth")
         return r
 
+    # ------------------------------------------------------------ Microsoft (Outlook calendar)
+    # Connect-only: Outlook is never a way to sign in, because Microsoft doesn't
+    # promise the email it gives us is verified. You must already be signed in.
+    def ms_redirect_uri(request):
+        return redirect_uri(request).replace("/auth/google/callback", "/auth/microsoft/callback")
+
+    @app.get("/auth/microsoft")
+    def microsoft_start(request: Request):
+        if not current_user(request):
+            return RedirectResponse("/login", status_code=303)
+        if not microsoft_ready():
+            return RedirectResponse("/app/calendars?error=Outlook+isn't+set+up+yet.", status_code=303)
+        state = secrets.token_urlsafe(16)
+        q = urllib.parse.urlencode({
+            "client_id": os.getenv("MS_CLIENT_ID"), "redirect_uri": ms_redirect_uri(request),
+            "response_type": "code", "response_mode": "query", "scope": MS_SCOPES,
+            "prompt": "select_account", "state": state})
+        r = RedirectResponse(f"{MS_AUTH}/authorize?" + q, status_code=303)
+        r.set_cookie("sm_ms_oauth", state, max_age=600, httponly=True, secure=is_https(request), samesite="lax")
+        return r
+
+    @app.get("/auth/microsoft/callback")
+    def microsoft_back(request: Request, code: str = "", state: str = "", error: str = ""):
+        me = current_user(request)
+        if not me:
+            return RedirectResponse("/login", status_code=303)
+        if error or not code or not state or state != request.cookies.get("sm_ms_oauth"):
+            return RedirectResponse("/app/calendars?error=Outlook+didn't+finish+connecting.+Please+try+again.",
+                                    status_code=303)
+        try:
+            tok = _http_json(f"{MS_AUTH}/token", {
+                "code": code, "client_id": os.getenv("MS_CLIENT_ID"),
+                "client_secret": os.getenv("MS_CLIENT_SECRET"), "redirect_uri": ms_redirect_uri(request),
+                "grant_type": "authorization_code", "scope": MS_SCOPES}, form=True)
+            info = _http_json("https://graph.microsoft.com/v1.0/me?$select=mail,userPrincipalName,displayName",
+                              headers={"Authorization": f"Bearer {tok['access_token']}"})
+        except Exception as e:
+            print(f"[auth] microsoft exchange failed: {e}"[:300])
+            return RedirectResponse("/app/calendars?error=Outlook+connection+failed.+Please+try+again.",
+                                    status_code=303)
+        if not tok.get("refresh_token"):
+            return RedirectResponse("/app/calendars?error=Outlook+didn't+give+lasting+access.+Please+try+again.",
+                                    status_code=303)
+        label = (info.get("mail") or info.get("userPrincipalName") or "Outlook").lower()[:80]
+        store.add_calendar(me["id"], kind="microsoft", label=label, refresh_token=tok["refresh_token"])
+        _busy_cache.pop(me["id"], None)
+        r = RedirectResponse("/app/calendars?notice=connected", status_code=303)
+        r.delete_cookie("sm_ms_oauth")
+        return r
+
     # ------------------------------------------------------------ first-time setup
     @app.get("/app/welcome", response_class=HTMLResponse)
     def welcome(request: Request, error: str = ""):
@@ -595,19 +690,24 @@ def register(app, ctx):
             return redirect
         rows = []
         for c in store.list_calendars(u["id"]):
-            kind = "Google Calendar" if c["kind"] == "google" else "Calendar link"
+            kind = {"google": "Google Calendar", "microsoft": "Outlook Calendar"}.get(c["kind"], "Calendar link")
             err = f"<div class=err>Couldn't read it last time: {esc(c['last_error'][:120])}</div>" if c["last_error"] else ""
             rows.append(f"<div class=listrow><div><b>{esc(c['label'] or kind)}</b><div class=sub>{kind}</div>{err}</div>"
                         f"<form method=post action='/app/calendars/{esc(c['id'])}/off' style='margin:0'>"
                         "<button class=sbtn>Disconnect</button></form></div>")
         g = google_button("Connect Google Calendar", "/auth/google?connect=1")
+        if microsoft_ready():
+            g += ("<a class=gbtn href='/auth/microsoft'><svg viewBox='0 0 24 24' aria-hidden='true'>"
+                  "<rect x='3' y='5' width='18' height='16' rx='2' fill='none' stroke='#1F6FA8' stroke-width='1.8'/>"
+                  "<path d='M3 10h18M8 3v4M16 3v4' fill='none' stroke='#1F6FA8' stroke-width='1.8'/></svg>"
+                  "Connect Outlook Calendar</a>")
         notices = {"welcome": "Your page is ready. Now connect your calendar so people only see times you're free.",
                    "connected": "Connected. Your busy times will now be blocked out.",
                    "added": "Added. Your busy times will now be blocked out."}
         inner = ("<div class=panel><h2>Connected calendars</h2><p class=note style='margin-top:0'>We only ever read "
                  "when you're busy. Your event names and details are never shown to anyone.</p>"
                  + ("".join(rows) or "<p class=note>None yet.</p>") + "</div>"
-                 + (f"<div class=panel><h2>Google Calendar</h2><p class=note style='margin-top:0'>One click, and it stays up to date.</p>{g}</div>" if g else "")
+                 + (f"<div class=panel><h2>Connect in one click</h2><p class=note style='margin-top:0'>Google or Outlook. It stays up to date.</p>{g}</div>" if g else "")
                  + "<form class=panel method=post action='/app/calendars' style='max-width:none'>"
                  "<h2>Add a calendar link</h2><p class=note style='margin-top:0'>Works with Google, Outlook, iCloud and most others. "
                  "Paste your calendar's private iCal (.ics) address.</p>"
@@ -783,7 +883,7 @@ def ui_privacy():
 <p>Schr&ouml;dinger&rsquo;s Meeting (schrodingersmeeting.com and onlyifkeen.com) is run by MVRX Labs. This page explains what we keep and why, in plain words.</p>
 <h2>What we keep</h2><ul>
 <li><b>Your account:</b> your email address, your name, your link and your booking settings.</li>
-<li><b>Your calendars:</b> if you connect Google Calendar, we keep a token that lets us ask Google when you are <b>busy or free</b>. We never see the names, guests or details of your events. If you paste a calendar link instead, we keep that link and read it only to find your busy times.</li>
+<li><b>Your calendars:</b> if you connect Google Calendar or Outlook Calendar, we keep a token that lets us ask Google or Microsoft when you are <b>busy or free</b>. We never see the names, guests or details of your events. If you paste a calendar link instead, we keep that link and read it only to find your busy times.</li>
 <li><b>Meetings booked through us:</b> the time, the title, where it is, the two people&rsquo;s names and emails, and each person&rsquo;s private answer to &ldquo;still keen?&rdquo;.</li></ul>
 <h2>What we do with it</h2><ul>
 <li>Show people the times you are free, without showing what you are doing at other times.</li>
@@ -792,7 +892,7 @@ def ui_privacy():
 <p>We don&rsquo;t sell your data, show ads, or share it with anyone except the services that run the site (hosting on Replit, email through Google Workspace).</p>
 <h2>Each person&rsquo;s answer is private</h2><p>Nobody, including the other person, can see how you answered. They only see whether the meeting is on or off.</p>
 <h2>Google user data</h2><p>Our use of information received from Google APIs follows the Google API Services User Data Policy, including the Limited Use requirements. We only request permission to see your free/busy times and your basic profile (name and email), and we use them only to run your booking page.</p>
-<h2>Deleting your data</h2><p>You can disconnect any calendar at any time from your Calendars page, or remove access in your Google account settings. To delete your account and everything linked to it, email hi@schrodingersmeeting.com and we&rsquo;ll do it within 30 days.</p>
+<h2>Deleting your data</h2><p>You can disconnect any calendar at any time from your Calendars page, or remove access in your Google or Microsoft account settings. To delete your account and everything linked to it, email hi@schrodingersmeeting.com and we&rsquo;ll do it within 30 days.</p>
 <h2>Contact</h2><p>hi@schrodingersmeeting.com</p></div>"""
 
 

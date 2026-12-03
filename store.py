@@ -498,9 +498,9 @@ def end_session(token):
 def add_calendar(uid, *, kind, label="", url="", refresh_token=""):
     cid = uuid.uuid4().hex
     with _conn() as c:
-        if kind == "google":  # one Google connection per account: replace the old one
-            c.execute("DELETE FROM user_calendars WHERE user_id=? AND kind='google' AND label=?",
-                      (uid, label))
+        if kind in ("google", "microsoft"):  # one connection per account: replace the old one
+            c.execute("DELETE FROM user_calendars WHERE user_id=? AND kind=? AND label=?",
+                      (uid, kind, label))
         c.execute("""INSERT INTO user_calendars (id, user_id, kind, label, url, refresh_token, created_at)
                      VALUES (?,?,?,?,?,?,?)""", (cid, uid, kind, label, url, refresh_token, _now()))
     return cid
@@ -514,6 +514,12 @@ def list_calendars(uid):
 def remove_calendar(uid, cid):
     with _conn() as c:
         c.execute("DELETE FROM user_calendars WHERE id=? AND user_id=?", (cid, uid))
+
+
+def set_calendar_token(cid, refresh_token):
+    """Microsoft hands out a new refresh token on each use; keep the latest."""
+    with _conn() as c:
+        c.execute("UPDATE user_calendars SET refresh_token=? WHERE id=?", (refresh_token, cid))
 
 
 def set_calendar_error(cid, err):
