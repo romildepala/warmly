@@ -27,6 +27,7 @@ from fastapi import Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 import calendar_ui as ui
+import design
 from calmerge import core as calcore
 from calmerge.model import Busy
 
@@ -135,18 +136,15 @@ def register(app, ctx: dict):
             kwargs = dict(ics=ics, ics_method="REQUEST")
             if can_html:
                 lnk = "color:#1D9E75;font-weight:600;text-decoration:none;margin-right:18px"
-                kwargs["body_html"] = (
-                    "<div style='font-family:system-ui,sans-serif;font-size:15px;line-height:1.6;color:#1d1d1b'>"
-                    f"<p style='margin:0'><b>{html.escape(m['title'])}</b> with {html.escape(other)}</p>"
-                    f"<p style='margin:0;color:#555'>{html.escape(when)}</p>"
-                    f"<p style='margin:0 0 18px;color:#555'>{html.escape(where)}</p>"
-                    "<p style='margin:0 0 8px'><b>Still keen to meet?</b></p>"
-                    f"<p><a style='{lnk}' href='{html.escape(base)}?choice=yes'>Yes</a>"
-                    f"<a style='{lnk}' href='{html.escape(base)}?choice=dont_mind'>Don&rsquo;t mind</a>"
-                    f"<a style='{lnk}' href='{html.escape(base)}?choice=no'>No</a></p>"
-                    f"<p style='color:#777;font-size:13px'>Private: {html.escape(other)} never sees your answer, "
-                    "only whether it&rsquo;s on. No reply counts as yes. If either of you says no, "
-                    "it quietly cancels for both.</p></div>")
+                kwargs["body_html"] = design.email_html(
+                    heading="Still keen to meet?",
+                    details=(f"{m['title']} with {other}", [f"{when} ({zone})", where]),
+                    buttons=[("Yes", f"{base}?choice=yes", "primary"),
+                             ("Don\u2019t mind", f"{base}?choice=dont_mind", "ghost"),
+                             ("No", f"{base}?choice=no", "ghost")],
+                    note=f"Your answer is private: {html.escape(other)} never sees it, only whether it&rsquo;s on. "
+                         "No reply counts as yes. If either of you says no, it quietly cancels for both.",
+                    after="Calendar invite attached", preheader=f"{m['title']} with {other}, {when}")
             sender.send(p["email"], f"{m['title']} with {other}: still keen to meet?", text, **kwargs)
 
     # ------------------------------------------------------------ front page
@@ -258,16 +256,11 @@ def register(app, ctx: dict):
         text = (f"Please confirm your Schrödinger's Meeting.\n\n{m['title']}\n{when}\n"
                 f"With: {other['email']}\n\nConfirm and send: {link}\n\n"
                 "Nothing is sent to them until you confirm. If this wasn't you, ignore this email.\n")
-        body_html = (
-            "<div style='font-family:system-ui,sans-serif;font-size:15px;line-height:1.6;color:#1d1d1b;max-width:480px'>"
-            "<p style='margin:0 0 12px'>Please confirm your Schr&ouml;dinger&rsquo;s Meeting.</p>"
-            f"<p style='margin:0'><b>{html.escape(m['title'])}</b></p>"
-            f"<p style='margin:0;color:#555'>{html.escape(when)}</p>"
-            f"<p style='margin:0 0 18px;color:#555'>With: {html.escape(other['email'])}</p>"
-            f"<p><a href='{html.escape(link)}' style='display:inline-block;background:#1d1d1b;color:#fff;"
-            "padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600'>Confirm and send</a></p>"
-            "<p style='color:#777;font-size:13px'>Nothing is sent to them until you confirm. "
-            "If this wasn't you, ignore this email.</p></div>")
+        body_html = design.email_html(
+            heading="Confirm your meeting",
+            details=(m["title"], [when, f"With: {other['email']}"]),
+            buttons=[("Confirm and send", link, "primary")],
+            note="Nothing is sent to them until you confirm. If this wasn&rsquo;t you, ignore this email.")
         snd = _sender_for(m)
         kw = {"body_html": body_html} if "body_html" in inspect.signature(snd.send).parameters else {}
         snd.send(org["email"], f"Confirm: {m['title']}", text, **kw)

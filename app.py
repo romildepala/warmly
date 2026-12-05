@@ -209,34 +209,33 @@ def _assert_db_not_git_tracked() -> None:
 _assert_db_not_git_tracked()
 store.init_db()
 
-PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>{title}</title>
-<link rel=preconnect href=https://fonts.googleapis.com>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel=stylesheet>
-<style>
- html{{background:#F6F6F4}}
- body{{font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:460px;margin:6vh auto;padding:0 20px;color:#111111;line-height:1.5;-webkit-font-smoothing:antialiased}}
- h1{{font-size:26px;font-weight:600;letter-spacing:-.02em;line-height:1.2;margin:0 0 6px}} p{{margin:.4em 0}}
- a{{color:#0F7B5F}} a:hover{{color:#0A5C47}}
- .muted{{color:#6B6B66;font-size:14px}} label{{display:block;font-size:13px;font-weight:500;color:#3D3D3A;margin:16px 0 6px}}
- input,select,textarea{{width:100%;font:inherit;font-size:15px;padding:10px 12px;border:1px solid #DADAD5;border-radius:10px;box-sizing:border-box;background:#fff}}
- .opts{{display:flex;gap:8px;margin:10px 0 6px}}
- .opt{{flex:1;text-align:center;padding:14px 6px;border:1px solid #DADAD5;border-radius:12px;font:inherit;font-size:15px;font-weight:500;background:#fff;cursor:pointer;text-decoration:none;color:#111111}}
- .opt:hover{{border-color:#111111}}
- .opt.sel{{background:#EEF5F1;border:2px solid #0F7B5F;color:#0A5C47;font-weight:600}}
- button.primary{{width:100%;margin-top:20px;padding:13px;border:none;border-radius:12px;background:#0F7B5F;color:#fff;font:inherit;font-size:15px;font-weight:600;cursor:pointer}}
- button.primary:hover{{background:#0A5C47}}
- form.inline{{flex:1;margin:0}} form.inline button{{width:100%;cursor:pointer}}
- .card{{background:#fff;border:1px solid #E5E5E1;border-radius:14px;padding:16px 18px;margin-top:14px}}
- .saved{{background:#111111;color:#fff;border-radius:12px;padding:12px 16px;margin:14px 0 4px;font-size:15px}}
- .hint{{background:#F6F1E6;color:#7A5A12;border-radius:12px;padding:12px 16px;margin:14px 0 4px;font-size:15px}}
- details summary{{color:#6B6B66}}
-</style>
-{body}"""
+import design
+
+LEGACY_CSS = """
+ h1{font-size:26px;font-weight:600;letter-spacing:-.02em;line-height:1.2;margin:0 0 6px} p{margin:.4em 0}
+ a{color:#0F7B5F} a:hover{color:#0A5C47}
+ .muted{color:#6B6B66;font-size:14px} label{display:block;font-size:13px;font-weight:500;color:#3D3D3A;margin:16px 0 6px}
+ input,select,textarea{width:100%;font:inherit;font-size:15px;padding:10px 12px;border:1px solid #DADAD5;border-radius:10px;box-sizing:border-box;background:#fff}
+ .opts{display:flex;gap:8px;margin:10px 0 6px}
+ .opt{flex:1;text-align:center;padding:14px 6px;border:1px solid #DADAD5;border-radius:12px;font:inherit;font-size:15px;font-weight:500;background:#fff;cursor:pointer;text-decoration:none;color:#111111}
+ .opt:hover{border-color:#111111}
+ .opt.sel{background:#EEF5F1;border:2px solid #0F7B5F;color:#0A5C47;font-weight:600}
+ button.primary{width:100%;margin-top:20px;padding:13px;border:none;border-radius:12px;background:#0F7B5F;color:#fff;font:inherit;font-size:15px;font-weight:600;cursor:pointer}
+ button.primary:hover{background:#0A5C47}
+ form.inline{flex:1;margin:0} form.inline button{width:100%;cursor:pointer}
+ .card{background:#fff;border:1px solid #E5E5E1;border-radius:14px;padding:16px 18px;margin-top:14px}
+ .saved{background:#111111;color:#fff;border-radius:12px;padding:12px 16px;margin:14px 0 4px;font-size:15px}
+ .hint{background:#F6F1E6;color:#7A5A12;border-radius:12px;padding:12px 16px;margin:14px 0 4px;font-size:15px}
+ details summary{color:#6B6B66}
+
+ h1{font-size:28px;letter-spacing:-.03em}
+"""
 
 
-def render(title, body):
-    return HTMLResponse(PAGE.format(title=html.escape(title), body=body))
+def render(title, body, status_code=200):
+    """Older pages (set up a meeting, sent): logo + one wide white card."""
+    page = (f"<main class=ds-center>{design.brand()}<div class='ds-card wide'>{body}</div></main>")
+    return HTMLResponse(design.page_html(title, page, css=LEGACY_CSS), status_code=status_code)
 
 
 # ---------- intake ----------
@@ -508,77 +507,88 @@ def create(request: Request,
 
 
 # ---------- voting ----------
+HOW_IT_WORKS = """<details class=ds-more><summary>How a Schr&ouml;dinger&rsquo;s Meeting works</summary><div>
+<p>Ever gone to a meeting you didn&rsquo;t really want, because cancelling felt rude, only to find out the other person felt the same? This stops that.</p>
+<p><b>You both answer privately:</b> Yes (keen), Don&rsquo;t mind (fine either way) or No (cancel it).</p>
+<p><b>What decides it.</b> It stays on if at least one of you is keen and nobody says No. It&rsquo;s cancelled if anyone says No, or if you both only &ldquo;don&rsquo;t mind&rdquo;.</p>
+<p><b>Doing nothing keeps it on.</b> No reply counts as Yes. We&rsquo;ll nudge you a day and two hours before if you haven&rsquo;t answered.</p>
+<p><b>Nobody sees how anyone voted</b>, only whether it&rsquo;s on. A cancellation looks identical to both of you.</p>
+<p>Change your answer anytime before it starts. Once a meeting is cancelled it stays cancelled.</p></div></details>"""
+
+
+def _vote_page(title, inner, under="No reply counts as yes. If either of you says no, it quietly cancels for both.",
+               status_code=200):
+    return HTMLResponse(design.simple_page(title, inner, under=under, wide=True), status_code=status_code)
+
+
+def _not_found_page(what="link"):
+    inner = (f"<div class='ds-mark grey'>{design.LOCK}</div>"
+             f"<h1>This {what} has expired</h1>"
+             "<p class=lede>It may have been used already, or the meeting has started. "
+             "If you need a new one, ask whoever sent it.</p>"
+             "<div style='margin-top:28px'><a class='ds-btn ghost' href='/'>Go to the home page</a></div>")
+    return HTMLResponse(design.simple_page("Link expired", inner), status_code=404)
+
+
 @app.get("/v/{token}", response_class=HTMLResponse)
 def vote_page(token: str, choice: str = "", saved: str = ""):
     # GET never writes - safe against email link scanners.
     m, p = store.get_by_token(token)
     if not m:
-        return render("Not found", "<h1>Link not found</h1>")
+        return _not_found_page()
     current = saved if saved in gate.VALID else (choice if choice in gate.VALID else (p["vote"] or ""))
     _labels = {"yes": "Yes", "dont_mind": "Don’t mind", "no": "No"}
-    if saved in gate.VALID and p["vote"] == saved:
-        banner = (f'<div class=saved>&#10003; Saved. Your answer: <b>{_labels[saved]}</b>. '
-                  'You can change it anytime before it starts.</div>')
-    elif choice in gate.VALID and p["vote"] != choice:
-        banner = f'<div class=hint>Tap <b>{_labels[choice]}</b> below to confirm your answer.</div>'
-    else:
-        banner = ""
-    when = datetime.fromisoformat(m["start_at"]).strftime("%a %d %b, %H:%M")
-    where_bits = ""
+    when = datetime.fromisoformat(m["start_at"]).strftime("%a %-d %b, %H:%M")
+    where = ""
     if m["meet_url"]:
-        where_bits = f'<p class=muted>Video · {html.escape(m["meet_url"])}</p>'
-    elif m["maps_link"]:
-        where_bits = f'<p class=muted>{html.escape(m["location"] or "")} · <a href="{html.escape(m["maps_link"])}">map</a></p>'
+        where = "Video call"
     elif m["location"]:
-        where_bits = f'<p class=muted>{html.escape(m["location"])}</p>'
-
+        where = m["location"]
+    sub = html.escape(when + (f" · {where}" if where else ""))
+    map_link = (f" &middot; <a href='{html.escape(m['maps_link'])}'>map</a>" if m["maps_link"] else "")
+    title = html.escape(m["title"])
     meeting_started = datetime.fromisoformat(m["start_at"]) <= datetime.now()
 
     if m["status"] == "cancelled":
-        return render("Cancelled", f"""<h1>{html.escape(m['title'])}</h1>
-            <p class=muted>{when}</p>{where_bits}
-            <div class=card><p>This one's off — you've got the time back.</p>
-            <p class=muted>Cancelled meetings don't reopen. Start a new one to try again.</p></div>""")
+        inner = (f"<div class='ds-mark grey'>{design.CHECK}</div>"
+                 f"<p class=ds-eyebrow>{title}</p><h1>This one&rsquo;s off</h1>"
+                 "<p class=lede>You&rsquo;ve got the time back. It&rsquo;s been taken out of both calendars.</p>"
+                 f"<div class=ds-details><b>{title}</b><div style='text-decoration:line-through'>{sub}</div></div>")
+        return _vote_page("Cancelled", inner, under="Cancelled meetings don’t reopen. Set up a new one to try again.")
 
     if meeting_started:
-        return render(m["title"], f"""<h1>{html.escape(m['title'])}</h1>
-            <p class=muted>{when}</p>{where_bits}
-            <div class=card><p>This meeting has already started &#8212; voting is now closed.</p>
-            <p class=muted>Answers could only be changed before the meeting began.</p></div>""")
+        inner = (f"<p class=ds-eyebrow>{title}</p><h1>Voting has closed</h1>"
+                 "<p class=lede>This meeting has already started. Answers can only be changed before it begins.</p>"
+                 f"<div class=ds-details><b>{title}</b><div>{sub}{map_link}</div></div>")
+        return _vote_page(m["title"], inner, under="")
+
+    banner = ""
+    if saved in gate.VALID and p["vote"] == saved:
+        banner = (f"<div class=ds-banner><span class=tick>{design.CHECK}</span>"
+                  f"<span>Saved. Your answer: <b>{_labels[saved]}</b>. We&rsquo;ll tell you if it&rsquo;s on. "
+                  "You can change it anytime before it starts.</span></div>")
+    elif choice in gate.VALID and p["vote"] != choice:
+        banner = f"<div class=ds-hint>Tap <b>{_labels[choice]}</b> below to confirm your answer.</div>"
 
     def opt(val, label):
-        sel = " sel" if current == val else ""
-        return f'<form class="inline" method=post action="/v/{token}"><input type=hidden name=choice value="{val}"><button class="opt{sel}">{label}</button></form>'
+        cls = ("sel" + (" no" if val == "no" else "")) if current == val else ""
+        return (f"<form method=post action='/v/{token}'><input type=hidden name=choice value='{val}'>"
+                f"<button class='{cls}'>{label}</button></form>")
 
-    body = f"""<h1>{html.escape(m['title'])}</h1>
-    <p class=muted>{when}</p>{where_bits}
-    {banner}<div class=opts>{opt('yes','Yes')}{opt('dont_mind',"Don't mind")}{opt('no','No')}</div>
-    <p class=muted style="font-size:13px;margin-top:4px">Yes = keen &nbsp;&middot;&nbsp; Don&#8217;t mind = fine either way &nbsp;&middot;&nbsp; No = cancel it</p>
-    <p class=muted>Your answer stays private &#8212; they&#8217;ll never see it, only whether it&#8217;s on.
-    You can change this anytime before it starts.</p>
-    <div class=card><p class=muted>It&#8217;s confirmed if at least one of you is keen and no one says No. No reply counts as Yes. You can change your answer anytime before it starts &#8212; but once a meeting is cancelled, it stays cancelled. You&#8217;ll get a nudge a day and two hours before.</p></div>
-    <details style="margin-top:24px"><summary style="cursor:pointer;color:#999;font-size:13px">How a Schr&#246;dinger&#8217;s Meeting works</summary>
-    <div class=card style="margin-top:8px;font-size:14px;line-height:1.7">
-      <p>Ever gone to a meeting or a date you didn&#8217;t really want &#8212; because cancelling felt rude &#8212; only to find out afterwards the other person felt exactly the same? This stops that.</p>
-      <p><strong>You both answer privately.</strong> Each person gets this same question and picks one:</p>
-      <ul style="margin:0 0 12px;padding-left:20px">
-        <li>Yes &#8212; you&#8217;re keen.</li>
-        <li>Don&#8217;t mind &#8212; you&#8217;re fine either way, genuinely indifferent.</li>
-        <li>No &#8212; you&#8217;d rather not; this cancels it.</li>
-      </ul>
-      <p><strong>What decides it.</strong> The meeting stays on if at least one of you is keen and neither says No. It&#8217;s cancelled if anyone says No, or if you both only &#8220;don&#8217;t mind&#8221; &#8212; because then it&#8217;s a meeting nobody actually wanted.</p>
-      <p><strong>Doing nothing keeps it on.</strong> No reply counts as Yes, so it&#8217;s never cancelled just because someone forgot to answer. You only need to act if you&#8217;re not keen.</p>
-      <p><strong>Nobody sees how anyone voted</strong> &#8212; only whether it&#8217;s on or off. If it&#8217;s cancelled, the message looks identical to both of you, so no one can tell who opted out. That&#8217;s the point: you can be honest without anyone losing face.</p>
-      <p><strong>You&#8217;re in control.</strong> Change your answer anytime before it starts. Once a meeting is cancelled it stays cancelled &#8212; just set up a new one to try again. We&#8217;ll nudge you a day and two hours before if you haven&#8217;t answered.</p>
-    </div></details>"""
-    return render(m["title"], body)
+    inner = (f"{banner}<p class=ds-eyebrow>{title}</p><h1 style='font-size:34px'>Still keen to meet?</h1>"
+             f"<p class=lede>{sub}{map_link}</p>"
+             f"<div class=ds-vote>{opt('yes', 'Yes')}{opt('dont_mind', 'Don&rsquo;t mind')}{opt('no', 'No')}</div>"
+             f"<div class=ds-private>{design.LOCK}<span>Your answer is private. "
+             "The other person only sees whether it&rsquo;s on.</span></div>"
+             f"{HOW_IT_WORKS}")
+    return _vote_page(m["title"], inner)
 
 
 @app.post("/v/{token}")
 def cast_vote(token: str, choice: str = Form(...)):
     m, p = store.get_by_token(token)
     if not m:
-        return render("Not found", "<h1>Link not found</h1>")
+        return _not_found_page()
     meeting_started = datetime.fromisoformat(m["start_at"]) <= datetime.now()
     if m["status"] != "cancelled" and not meeting_started and choice in gate.VALID:
         store.set_vote(p["id"], choice)
@@ -622,57 +632,26 @@ def _invite_body(m, token):
 
 
 def _invite_body_html(m, token):
-    """HTML email body with linked vote options and descriptions."""
+    """HTML email: details, then Yes / Don't mind / No buttons."""
     base = f"{BASE_URL}/v/{token}"
-    title = html.escape(m["title"])
-    when = datetime.fromisoformat(m["start_at"]).strftime("%a %d %b, %H:%M")
-
-    if m["meet_url"]:
-        meet = html.escape(m["meet_url"])
-        where_html = f'<a href="{meet}" style="color:#1D9E75">{meet}</a>'
-    elif m["maps_link"]:
-        loc = html.escape(m["location"] or "")
-        link = html.escape(m["maps_link"])
-        where_html = f'<a href="{link}" style="color:#1D9E75">{loc}</a>'
-    else:
-        where_html = html.escape(m["location"] or "")
-
-    yes = html.escape(f"{base}?choice=yes")
-    dm  = html.escape(f"{base}?choice=dont_mind")
-    no  = html.escape(f"{base}?choice=no")
-    b   = html.escape(base)
-    lnk = "color:#1D9E75;font-weight:600;text-decoration:none"
-    muted = "color:#777;font-size:13px"
-
-    organizer = html.escape(m.get("initiator_name") or "Someone")
-    raw_notes = m.get("notes") or ""
-    notes_html = f'<p style="margin:0 0 20px;color:#444;border-left:3px solid #e0e0e0;padding-left:12px">{html.escape(raw_notes)}</p>' if raw_notes else ""
-    return f"""<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:480px;color:#1d1d1b;font-size:15px;line-height:1.6">
-<p style="margin:0 0 6px">{organizer} suggested <strong>{title}</strong>.</p>
-<p style="margin:0 0 20px;color:#555;font-size:14px">This is a Schr&ouml;dinger&rsquo;s Meeting: you each answer privately, and it only goes ahead if you&rsquo;re both genuinely up for it &mdash; so neither of you ends up sitting through something you didn&rsquo;t want just to be polite.</p>
-<p style="margin:0 0 2px"><strong>{title}</strong></p>
-<p style="margin:0 0 2px;color:#555">{when}</p>
-<p style="margin:0 0 20px;color:#555">{where_html}</p>
-{notes_html}<p style="margin:0 0 10px"><strong>Your honest answer</strong> <span style="color:#777;font-size:13px">(the other person never sees it)</span></p>
-<table cellpadding="0" cellspacing="0" border="0" style="margin:0 0 20px">
-  <tr>
-    <td style="padding:4px 16px 4px 0;white-space:nowrap;vertical-align:top"><a href="{yes}" style="{lnk}">Yes</a></td>
-    <td style="padding:4px 16px 4px 0;color:#555;white-space:nowrap;vertical-align:top">keen</td>
-    <td style="color:#aaa;font-size:13px;vertical-align:top">{yes}</td>
-  </tr>
-  <tr>
-    <td style="padding:4px 16px 4px 0;white-space:nowrap;vertical-align:top"><a href="{dm}" style="{lnk}">Don&rsquo;t mind</a></td>
-    <td style="padding:4px 16px 4px 0;color:#555;white-space:nowrap;vertical-align:top">fine either way</td>
-    <td style="color:#aaa;font-size:13px;vertical-align:top">{dm}</td>
-  </tr>
-  <tr>
-    <td style="padding:4px 16px 4px 0;white-space:nowrap;vertical-align:top"><a href="{no}" style="{lnk}">No</a></td>
-    <td style="padding:4px 16px 4px 0;color:#555;white-space:nowrap;vertical-align:top">cancel it</td>
-    <td style="color:#aaa;font-size:13px;vertical-align:top">{no}</td>
-  </tr>
-</table>
-<p style="{muted}">It stays on if at least one of you is keen and no one says No. No reply counts as Yes. You can change your answer until it starts. <a href="{b}" style="color:#aaa">How this works &rarr;</a></p>
-</div>"""
+    start = datetime.fromisoformat(m["start_at"])
+    end = datetime.fromisoformat(m["end_at"])
+    when = f"{start.strftime('%a %-d %b, %H:%M')} to {end.strftime('%H:%M')}"
+    where = m["meet_url"] or m["location"] or ""
+    organizer = m.get("initiator_name") or "Someone"
+    notes = m.get("notes") or ""
+    intro = (f"{html.escape(organizer)} suggested this. You each answer privately, and it only goes ahead "
+             "if you&rsquo;re both genuinely up for it.")
+    if notes:
+        intro += f"<br><br><i>&ldquo;{html.escape(notes)}&rdquo;</i>"
+    return design.email_html(
+        heading="Still keen to meet?", intro=intro,
+        details=(m["title"], [when, where]),
+        buttons=[("Yes", f"{base}?choice=yes", "primary"), ("Don\u2019t mind", f"{base}?choice=dont_mind", "ghost"),
+                 ("No", f"{base}?choice=no", "ghost")],
+        note="Your answer is private. No reply counts as yes. If either of you says no, it quietly cancels for both. "
+             "You can change your answer until it starts.",
+        after="Calendar invite attached", preheader=f"{m['title']}: {when}")
 
 
 def send_invites(mid):
@@ -706,8 +685,13 @@ def send_cancel(mid):
                     attendee_emails=emails)
     # identical body to both - the blameless cancel
     body = f"{m['title']} — cancelled.\nThis one's off. You've got the time back."
+    when = datetime.fromisoformat(m["start_at"]).strftime("%a %-d %b, %H:%M")
+    body_html = design.email_html(
+        heading="This one\u2019s off", intro="You&rsquo;ve got the time back. It&rsquo;s been taken out of your calendar.",
+        details=(m["title"], [when]),
+        note="Nobody&rsquo;s to blame: you both get exactly this same email. Set up a new one any time.")
     for p in parts:
-        snd.send(p["email"], f"{m['title']} — cancelled", body, ics=ics, ics_method="CANCEL")
+        snd.send(p["email"], f"{m['title']} — cancelled", body, body_html=body_html, ics=ics, ics_method="CANCEL")
 
 
 # ---------- reminders (run from cron) ----------

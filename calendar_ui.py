@@ -35,7 +35,7 @@ html,body{margin:0;background:var(--bg);color:var(--ink);
 font:15px/1.5 var(--font),Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
 a{color:inherit}
 .shell{min-height:100vh;display:flex;align-items:flex-start;justify-content:center;padding:48px 16px}
-.card{background:#fff;border:1px solid var(--line);border-radius:16px;box-shadow:0 1px 2px rgba(0,0,0,.03),0 16px 40px rgba(0,0,0,.05);
+.card{background:#fff;border:1px solid var(--line);border-radius:20px;box-shadow:0 1px 2px rgba(17,17,17,.04),0 16px 40px rgba(17,17,17,.06);
 display:flex;width:100%;max-width:1020px;min-height:560px;overflow:hidden}
 .card.narrow{max-width:520px;min-height:0;flex-direction:column;padding:40px 36px;text-align:center;align-items:center}
 .info{flex:0 0 300px;padding:32px 28px;border-right:1px solid var(--line);display:flex;flex-direction:column}
@@ -91,13 +91,13 @@ svg{width:20px;height:20px;flex:0 0 20px;fill:none;stroke:currentColor;stroke-wi
 .back:hover{color:var(--accent-hover)}
 form{max-width:440px}
 label{display:block;font-weight:500;font-size:13px;color:#3D3D3A;margin:18px 0 6px}
-input,select,textarea{width:100%;height:44px;border:1px solid var(--field);border-radius:10px;padding:0 12px;font:inherit;background:#fff;color:var(--ink)}
+input,select,textarea{width:100%;height:48px;border:1px solid var(--field);border-radius:12px;padding:0 12px;font:inherit;background:#fff;color:var(--ink)}
 input:focus,select:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:transparent}
 .seg{display:flex;gap:8px;flex-wrap:wrap}
 .seg label{margin:0;flex:1;min-width:110px;border:1px solid var(--field);border-radius:10px;color:var(--ink);height:44px;display:flex;align-items:center;justify-content:center;gap:6px;font-weight:500;cursor:pointer}
 .seg input{display:none}
 .seg label:has(input:checked){border-color:var(--sel);background:var(--sel);color:#fff;font-weight:500}
-.btn{display:inline-flex;align-items:center;justify-content:center;height:48px;padding:0 28px;margin-top:26px;border:0;border-radius:12px;background:var(--accent);color:#fff;font:inherit;font-weight:600;cursor:pointer;text-decoration:none}
+.btn{display:inline-flex;align-items:center;justify-content:center;height:52px;padding:0 28px;margin-top:26px;border:0;border-radius:14px;background:var(--accent);color:#fff;font:inherit;font-weight:600;cursor:pointer;text-decoration:none}
 .btn:hover{background:var(--accent-hover)}
 .btn:disabled{opacity:.75;cursor:wait}
 .spin{width:15px;height:15px;margin-right:10px;border:2px solid rgba(255,255,255,.45);border-top-color:#fff;border-radius:50%;animation:sp .7s linear infinite}
@@ -403,7 +403,7 @@ footer{color:#9ca3af;font-size:13px;text-align:center;padding:30px 0 40px}
 
 def landing_page() -> str:
     body = f"""<style>{LANDING_CSS}</style><div class=land>
-<header class=top><a class=brand href="/"><i>?</i>Schr&ouml;dinger&rsquo;s Meeting</a>
+<header class=top><a class=brand href="/"><i>S</i>Schr&ouml;dinger&rsquo;s Meeting</a>
 <span style="display:flex;gap:8px"><a class="btn ghost" style="height:40px;margin:0;padding:0 18px" href="/login">Sign in</a>
 <a class="btn" style="height:40px;margin:0;padding:0 18px" href="/login">Get your booking page</a></span></header>
 
@@ -486,10 +486,58 @@ def embed_code(base_url: str, path: str, theme: str = "") -> str:
 PORTAL_CSS = """
 .portal{width:100%;max-width:1120px}
 .ptop{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:24px;gap:16px;flex-wrap:wrap}
-.ptop h1{margin:0}
+.ptop h1{margin:0;font-size:40px;letter-spacing:-.03em}
+.steps{display:flex;gap:8px;margin:0 0 24px}.steps span{flex:1;height:4px;border-radius:99px;background:var(--line)}.steps span.on{background:var(--accent)}
+.acard h1{font-size:30px;letter-spacing:-.03em;margin:0 0 8px}
+.acard .lede{color:var(--muted);font-size:16px;margin:0}
+.calsplit{display:flex;flex-wrap:wrap;gap:48px;align-items:flex-start;max-width:1040px;margin:0 auto}
+.calpitch{flex:1 1 380px;display:flex;flex-direction:column;gap:20px;padding-top:12px}
+.calpitch h1{font-size:44px;line-height:1.08;letter-spacing:-.03em;margin:0}
+.calpitch p{margin:0;font-size:17px;color:var(--muted);max-width:420px}
+.chip{display:inline-flex;align-self:flex-start;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--accent-ink);background:var(--accent-soft);padding:6px 12px;border-radius:99px}
+.chip .dot,.tagp .dot{width:7px;height:7px;border-radius:50%;background:var(--accent);display:inline-block}
+.tagp .dot{width:6px;height:6px;margin-right:6px;vertical-align:1px}
+.tagp.bad{background:#FDECEA;color:#B42318}
+.daydemo{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px;max-width:420px}
+.daydemo .dh{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);font-weight:500;margin-bottom:10px}
+.daydemo .dg{display:grid;grid-template-columns:72px minmax(0,1fr);gap:8px;align-items:center;font-size:12px;color:#3D3D3A}
+.daydemo .bar{position:relative;height:14px;background:var(--bg);border-radius:4px}
+.daydemo .bar i{position:absolute;top:0;bottom:0;border-radius:4px}
+.daydemo .bar i.b{background:#3D6FD8}.daydemo .bar i.o{background:#E08A2E}
+.daydemo .bar.free{background:var(--ink)}.daydemo .bar.free i{background:var(--accent);border-radius:0}
+.daydemo .fr{font-weight:600;color:var(--ink)}
+.calbox{flex:1 1 420px;display:flex;flex-direction:column;gap:14px;box-shadow:0 1px 2px rgba(17,17,17,.04),0 12px 32px rgba(17,17,17,.06)}
+.calbox h2{margin:0 0 4px;font-size:20px}
+.cbtn{display:flex;align-items:center;gap:14px;min-height:64px;padding:0 18px;border:1px solid var(--field);border-radius:14px;text-decoration:none;color:var(--ink)}
+.cbtn:hover{border-color:var(--ink)}
+.cbtn .tx{flex:1;display:flex;flex-direction:column;gap:2px;font-size:15px}
+.cbtn .tx span{font-size:13px;color:var(--muted)}
+.cbtn .chev{color:var(--muted);width:18px;height:18px;flex-basis:18px}
+.ic{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;flex:0 0 36px}
+.ic svg{width:20px;height:20px;flex-basis:20px}
+.ic.g{background:#EAF1FD;color:#3D6FD8}.ic.o{background:#E6F2FA;color:#1F6FA8}.ic.l{background:var(--soft);color:var(--muted)}
+.icsbox{border-top:1px solid var(--line);padding-top:14px}
+.icsbox summary{font-size:14px;color:var(--muted);cursor:pointer}
+.pnote{display:flex;gap:10px;align-items:flex-start;font-size:13px;color:var(--muted);background:var(--bg);border-radius:12px;padding:12px 14px;margin-top:4px}
+.pnote svg{width:16px;height:16px;flex-basis:16px;color:var(--accent);margin-top:2px}
+.calwrap{max-width:680px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+.calwrap h1.big{font-size:34px;letter-spacing:-.03em;margin:8px 0 0}
+.calwrap .ds-banner{margin:0}
+.calwrap .btn{align-self:flex-start;margin-top:0}
+.calwrap .icsbox{border:0;padding:0}
+.callist{padding:8px 24px}
+.calrow{display:flex;flex-wrap:wrap;align-items:center;gap:14px;padding:18px 0;border-top:1px solid var(--line)}
+.calrow:first-child{border-top:0}
+.calrow .tx{flex:1 1 220px;display:flex;flex-direction:column;gap:2px}
+.calrow .tx span{font-size:13px;color:var(--muted)}
+.calrow .err{color:#B42318;font-size:13px}
+.addrow{display:flex;gap:10px;flex-wrap:wrap}
+.addpill{display:inline-flex;align-items:center;height:44px;padding:0 16px;border:1px dashed #BDBDB6;border-radius:99px;text-decoration:none;font-size:14px;font-weight:500;color:var(--ink);background:#fff}
+.addpill:hover{border-color:var(--ink)}
+h2.sect{font-size:20px;font-weight:600;letter-spacing:-.01em;margin:8px 0 16px}
 .ptop p{margin:4px 0 0;color:var(--muted);font-size:14px}
 .pcols{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:28px;align-items:start}
-.panel{background:#fff;border:1px solid var(--line);border-radius:16px;padding:24px;max-width:none;min-width:0}
+.panel{background:#fff;border:1px solid var(--line);border-radius:20px;padding:28px;max-width:none;min-width:0;box-shadow:0 1px 2px rgba(17,17,17,.04)}
 .side{min-width:0}
 .panel h2{margin:0 0 4px}
 .panel label.t{display:block;font-weight:600;font-size:13px;color:#3D3D3A;margin:22px 0 8px}
@@ -511,7 +559,7 @@ PORTAL_CSS = """
 .sbtn.go{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
 .side h3{font-size:15px;margin:0 0 12px;font-weight:600}
 .side h3+.item,.side .item+.item{margin-top:10px}
-.item{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.item{background:#fff;border:1px solid var(--line);border-radius:16px;padding:16px 18px}
 .item .row{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .item .who{font-weight:600;font-size:14px}
 .item .sub{color:var(--muted);font-size:13px;margin-top:4px}
@@ -551,6 +599,24 @@ i.addEventListener('input',()=>{clearTimeout(t);const v=i.value.trim();
 """
 
 APP_CSS = """
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin:-8px 0 40px}
+.pillnav{display:flex;gap:4px;background:#fff;border:1px solid var(--line);border-radius:999px;padding:4px;flex-wrap:wrap}
+.pillnav a{padding:8px 16px;border-radius:999px;text-decoration:none;font-size:14px;font-weight:500;color:var(--muted)}
+.pillnav a:hover{color:var(--ink)}
+.pillnav a.on{background:var(--ink);color:#fff}
+.acct{position:relative}
+.acct summary{list-style:none;display:flex;align-items:center;gap:10px;cursor:pointer;font-weight:500;font-size:15px}
+.acct summary::-webkit-details-marker{display:none}
+.acct summary svg{width:16px;height:16px;flex-basis:16px;color:var(--muted)}
+.acct .av{width:32px;height:32px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;font-size:14px;font-weight:600}
+.acct .menu{position:absolute;right:0;top:calc(100% + 8px);background:#fff;border:1px solid var(--line);border-radius:14px;
+box-shadow:0 12px 32px rgba(17,17,17,.1);padding:8px;min-width:220px;z-index:20}
+.acct .menu .em{color:var(--muted);font-size:13px;padding:8px 12px}
+.acct .menu a,.acct .menu button{display:block;width:100%;text-align:left;padding:8px 12px;border-radius:8px;border:0;background:none;
+font:inherit;font-size:14px;color:var(--ink);text-decoration:none;cursor:pointer}
+.acct .menu a:hover,.acct .menu button:hover{background:var(--soft)}
+.acct .menu form{margin:0}
+@media (max-width:720px){.acct .nm{display:none}.topbar{margin-bottom:28px}.pillnav{order:3;width:100%;justify-content:space-between}}
 .appnav{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:28px;padding-bottom:16px;border-bottom:1px solid var(--line)}
 .appnav .brand{font-weight:600;margin-right:14px;text-decoration:none}
 .appnav a.tab{padding:8px 12px;border-radius:10px;text-decoration:none;font-size:14px;font-weight:500;color:#3D3D3A}
@@ -559,10 +625,12 @@ APP_CSS = """
 .appnav .grow{flex:1}
 .appnav form{margin:0}
 .appnav .who{font-size:13px;color:var(--muted);margin-right:6px}
-.publink{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px 16px;margin-bottom:20px;font-size:14px}
-.publink code{font-size:14px;font-weight:500}
+.publink{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-radius:20px;padding:20px 24px;margin-bottom:32px;box-shadow:0 1px 2px rgba(17,17,17,.04)}
+.publink .lbl{color:var(--muted);font-size:14px}
+.publink .url{font-size:20px;font-weight:600;letter-spacing:-.01em;word-break:break-all}
+.publink .sbtn{height:44px;padding:0 18px;border-radius:12px;display:inline-flex;align-items:center;text-decoration:none;font-size:15px}
 .publink .grow{flex:1}
-.warnbox{background:#F6F1E6;color:#7A5A12;border-radius:12px;padding:12px 16px;margin-bottom:20px;font-size:14px}
+.warnbox{background:#F6F1E6;color:#7A5A12;border-radius:14px;padding:14px 18px;margin-bottom:24px;font-size:14px}
 .warnbox a{color:inherit;font-weight:600}
 .panel+.panel{margin-top:20px}
 .panel .row2{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap}
@@ -571,7 +639,7 @@ APP_CSS = """
 .listrow:first-of-type{border-top:0}
 .listrow .sub{color:var(--muted);font-size:13px}
 .listrow .err{color:#B42318;font-size:13px}
-.gbtn{display:inline-flex;align-items:center;gap:10px;height:46px;padding:0 18px;border:1px solid var(--field);border-radius:12px;background:#fff;color:var(--ink);font:inherit;font-weight:600;text-decoration:none;cursor:pointer}
+.gbtn{display:flex;align-items:center;justify-content:center;gap:10px;height:52px;padding:0 18px;border:1px solid var(--field);border-radius:14px;background:#fff;color:var(--ink);font:inherit;font-weight:600;text-decoration:none;cursor:pointer}
 .gbtn:hover{border-color:var(--ink)}
 .gbtn svg{width:18px;height:18px;flex-basis:18px}
 .days7{display:flex;gap:6px;flex-wrap:wrap}
@@ -595,7 +663,8 @@ document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>{
 def portal_page(*, action: str, base_url: str, pages: dict, links: list, upcoming: list, made: str,
                 error: str = "", notice: str = "", defaults=None, page_path=None, nav: str = "",
                 standing_title: str = "Your standing links", extra_side: str = "",
-                standing_pages=None, heading: str = "Your booking links") -> str:
+                standing_pages=None, heading: str = "Your booking links", after_heading: str = "",
+                subtitle: str = "Private to you. Make a link with the length you want, or copy the code for a website.") -> str:
     """pages: {slug: {owner_email, lengths, label?}}. page_path(slug) gives each page's public path."""
     page_path = page_path or (lambda sl: f"/book/{sl}")
     d = defaults or {}
@@ -688,9 +757,11 @@ def portal_page(*, action: str, base_url: str, pages: dict, links: list, upcomin
             "<section><h3>Links you've made</h3>" + ("".join(mine) or "<p class=note>None yet.</p>") + "</section>"
             f"<section><h3>{esc(standing_title)}</h3>" + ("".join(std) or "<p class=note>None yet.</p>")
             + "</section>" + extra_side + "</div>")
-    body = (f"<style>{PORTAL_CSS}{APP_CSS}</style><div class=shell><div class=portal>{nav}"
+    import design
+    body = (f"<style>{PORTAL_CSS}{APP_CSS}{design.DS_CSS}</style><div class=shell><div class=portal>{nav}"
             f"<div class=ptop><div><h1>{esc(heading)}</h1>"
-            "<p>Private to you. Make a link with the length you want, or copy the code for a website.</p></div></div>"
+            + (f"<p>{esc(subtitle)}</p>" if subtitle else "") + "</div></div>" + after_heading
+            + "<h2 id=links class=sect>Private links</h2>"
             + (f"<div class=perr>{esc(error)}</div>" if error else "")
             + (f"<div class=pok>{esc(notice)}</div>" if notice else "")
             + f"{made_html}<div class=pcols>{form}{side}</div>{FOOT}</div></div>")

@@ -6,7 +6,13 @@ counts as yes, so these are pure nudges, not deadlines.
 import html as html_mod
 from datetime import datetime, timedelta
 
+import design
 import store
+
+
+def _vote_buttons(base):
+    return [("Yes", f"{base}?choice=yes", "primary"), ("Don\u2019t mind", f"{base}?choice=dont_mind", "ghost"),
+            ("No", f"{base}?choice=no", "ghost")]
 
 
 def sweep(sender, base_url, now=None) -> int:
@@ -51,24 +57,11 @@ def sweep(sender, base_url, now=None) -> int:
                         f"  No          {base}?choice=no\n\n"
                         f"No reply counts as Yes.\n"
                     )
-                    body_html = (
-                        f'<div style="font-family:system-ui,-apple-system,sans-serif;max-width:480px;color:#1d1d1b;font-size:15px;line-height:1.6">'
-                        f'<p style="margin:0 0 4px"><strong>{esc_title}</strong> &mdash; {html_mod.escape(when)}</p>'
-                        f'<p style="margin:0 0 20px;color:#555;font-size:14px">A Schr&ouml;dinger&rsquo;s Meeting: it only happens if you&rsquo;re both up for it, and we haven&rsquo;t heard from you yet. Your answer stays private.</p>'
-                        f'<table cellpadding="0" cellspacing="0" border="0" style="margin:0 0 20px">'
-                        f'<tr><td style="padding:4px 16px 4px 0;white-space:nowrap;vertical-align:top"><a href="{yes}" style="{lnk}">Yes</a></td>'
-                        f'<td style="padding:4px 16px 4px 0;color:#555;white-space:nowrap">keen</td>'
-                        f'<td style="color:#aaa;font-size:13px">{yes}</td></tr>'
-                        f'<tr><td style="padding:4px 16px 4px 0;white-space:nowrap;vertical-align:top"><a href="{dm}" style="{lnk}">Don&rsquo;t mind</a></td>'
-                        f'<td style="padding:4px 16px 4px 0;color:#555;white-space:nowrap">fine either way</td>'
-                        f'<td style="color:#aaa;font-size:13px">{dm}</td></tr>'
-                        f'<tr><td style="padding:4px 16px 4px 0;white-space:nowrap;vertical-align:top"><a href="{no}" style="{lnk}">No</a></td>'
-                        f'<td style="padding:4px 16px 4px 0;color:#555;white-space:nowrap">cancel it</td>'
-                        f'<td style="color:#aaa;font-size:13px">{no}</td></tr>'
-                        f'</table>'
-                        f'<p style="color:#777;font-size:13px">No reply counts as Yes.</p>'
-                        f'</div>'
-                    )
+                    body_html = design.email_html(
+                        heading="Still keen? It\u2019s tomorrow",
+                        intro="We haven&rsquo;t heard from you yet. Your answer stays private.",
+                        details=(title, [when]), buttons=_vote_buttons(base),
+                        note="No reply counts as yes. If either of you says no, it quietly cancels for both.")
                 else:  # 2h
                     subject = f"{title} \u2014 in 2 hours"
                     body_text = (
@@ -78,23 +71,11 @@ def sweep(sender, base_url, now=None) -> int:
                         f"  Don\u2019t mind  {base}?choice=dont_mind\n"
                         f"  No          {base}?choice=no\n"
                     )
-                    body_html = (
-                        f'<div style="font-family:system-ui,-apple-system,sans-serif;max-width:480px;color:#1d1d1b;font-size:15px;line-height:1.6">'
-                        f'<p style="margin:0 0 4px"><strong>{esc_title}</strong> &mdash; today at {html_mod.escape(time_only)}</p>'
-                        f'<p style="margin:0 0 20px;color:#555;font-size:14px">Last chance to weigh in. Your answer stays private.</p>'
-                        f'<table cellpadding="0" cellspacing="0" border="0" style="margin:0 0 20px">'
-                        f'<tr><td style="padding:4px 16px 4px 0;white-space:nowrap;vertical-align:top"><a href="{yes}" style="{lnk}">Yes</a></td>'
-                        f'<td style="padding:4px 16px 4px 0;color:#555;white-space:nowrap">keen</td>'
-                        f'<td style="color:#aaa;font-size:13px">{yes}</td></tr>'
-                        f'<tr><td style="padding:4px 16px 4px 0;white-space:nowrap;vertical-align:top"><a href="{dm}" style="{lnk}">Don&rsquo;t mind</a></td>'
-                        f'<td style="padding:4px 16px 4px 0;color:#555;white-space:nowrap">fine either way</td>'
-                        f'<td style="color:#aaa;font-size:13px">{dm}</td></tr>'
-                        f'<tr><td style="padding:4px 16px 4px 0;white-space:nowrap;vertical-align:top"><a href="{no}" style="{lnk}">No</a></td>'
-                        f'<td style="padding:4px 16px 4px 0;color:#555;white-space:nowrap">cancel it</td>'
-                        f'<td style="color:#aaa;font-size:13px">{no}</td></tr>'
-                        f'</table>'
-                        f'</div>'
-                    )
+                    body_html = design.email_html(
+                        heading="Last chance to weigh in",
+                        intro="It starts in 2 hours. Your answer stays private.",
+                        details=(title, [f"Today, {time_only}"]), buttons=_vote_buttons(base),
+                        note="No reply counts as yes.")
 
                 snd.send(p["email"], subject, body_text, body_html=body_html)
                 sent += 1

@@ -27,6 +27,7 @@ from fastapi import Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 import calendar_ui as ui
+import design
 import store
 from calmerge.model import Busy
 
@@ -245,19 +246,26 @@ def register(app, ctx):
         ip_hits[k] = hits + [now]
         return False
 
-    def card(title, inner, *, narrow=True, script=""):
-        return HTMLResponse(ui.page(title, f"<style>{ui.PORTAL_CSS}{ui.APP_CSS}</style><div class=shell>"
-                                    f"<div class='card narrow' style='text-align:left;align-items:stretch'>{inner}</div></div>",
-                                    script=script))
+    def card(title, inner, *, narrow=True, script="", under=""):
+        width = "max-width:480px" if narrow else "max-width:760px"
+        body = (f"<style>{ui.PORTAL_CSS}{ui.APP_CSS}{design.DS_CSS}</style><main class=ds-center>{design.brand()}"
+                f"<div class='ds-card acard' style='{width}'>{inner}</div>"
+                + (f"<p class=ds-small>{under}</p>" if under else "") + "</main>")
+        return HTMLResponse(ui.page(title, body, script=script))
 
     def nav_html(user, active):
-        tabs = [("/app", "Links"), ("/app/types", "Meeting types"), ("/app/calendars", "Calendars"),
-                ("/app/settings", "Hours & profile")]
-        nav = ("<nav class=appnav><a class=brand href='/app'>Schr&ouml;dinger&rsquo;s Meeting</a>"
-               + "".join(f"<a class='tab{' on' if href == active else ''}' href='{href}'>{label}</a>"
-                         for href, label in tabs)
-               + f"<span class=grow></span><span class=who>{esc(user['email'])}</span>"
-               "<form method=post action='/logout'><button class=sbtn>Sign out</button></form></nav>")
+        tabs = [("/app", "Home"), ("/app/types", "Meeting types"), ("/app/calendars", "Calendars"),
+                ("/app/settings", "Hours")]
+        name = (user["name"] or user["email"].split("@")[0]).strip()
+        nav = ("<header class=topbar>" + design.brand("/app") +
+               "<nav class=pillnav>" + "".join(f"<a class='{'on' if href == active else ''}' href='{href}'>{label}</a>"
+                                               for href, label in tabs) + "</nav>"
+               f"<details class=acct><summary><span class=av>{esc(name[:1].upper())}</span>"
+               f"<span class=nm>{esc(name)}</span><svg viewBox='0 0 24 24' aria-hidden='true'><path d='m6 9 6 6 6-6'/></svg></summary>"
+               f"<div class=menu><div class=em>{esc(user['email'])}</div>"
+               f"<a href='/{esc(user['handle'])}' target=_blank>Your booking page</a>"
+               "<a href='/app#links'>Private links</a>"
+               "<form method=post action='/logout'><button>Sign out</button></form></div></details></header>")
         if not store.list_calendars(user["id"]) and active != "/app/calendars":
             nav += ("<div class=warnbox>No calendar connected yet, so every time in your hours looks free. "
                     "<a href='/app/calendars'>Connect a calendar &rarr;</a></div>")
@@ -267,16 +275,21 @@ def register(app, ctx):
         nav = nav_html(user, active)
         top = ""
         msg = (f"<div class=perr>{esc(error)}</div>" if error else "") + (f"<div class=pok>{esc(notice)}</div>" if notice else "")
-        body = (f"<style>{ui.PORTAL_CSS}{ui.APP_CSS}</style><div class=shell><div class=portal>{nav}{top}{msg}"
-                f"<div class=ptop><div><h1>{esc(title)}</h1></div></div>{inner}{ui.FOOT}</div></div>")
+        body = (f"<style>{ui.PORTAL_CSS}{ui.APP_CSS}{design.DS_CSS}</style><div class=shell><div class=portal>{nav}{top}{msg}"
+                + (f"<div class=ptop><div><h1>{esc(title)}</h1></div></div>" if title else "") + f"{inner}{ui.FOOT}</div></div>")
         return HTMLResponse(ui.page(title, body, script=ui.PORTAL_JS + script))
+
+    def greeting(user, zone):
+        h = datetime.now(zone).hour
+        part = "morning" if 4 <= h < 12 else ("afternoon" if h < 18 else "evening")
+        first = (user["name"] or "").split(" ")[0]
+        return f"Good {part}, {first}" if first else f"Good {part}"
 
     def publink(user):
         url = f"{base_url()}/{user['handle']}"
-        return (f"<div class=publink><span>Your page:</span><code>{esc(url.split('://')[-1])}</code>"
-                f"<span class=grow></span><a class=sbtn style='display:inline-flex;align-items:center;text-decoration:none' "
-                f"href='/{esc(user['handle'])}' target=_blank>Open</a>"
-                f"<button type=button class='sbtn go' data-copy='{esc(url)}'>Copy</button></div>")
+        return (f"<div class=publink><div><div class=lbl>Your booking link</div><div class=url>{esc(url.split('://')[-1])}</div></div>"
+                f"<span class=grow></span><a class=sbtn href='/{esc(user['handle'])}' target=_blank>Open</a>"
+                f"<button type=button class='sbtn go' data-copy='{esc(url)}'>Copy link</button></div>")
 
     # ------------------------------------------------------------ public pages: privacy/terms
     # Google Search Console ownership files (proves we own the site, needed for
@@ -314,17 +327,16 @@ def register(app, ctx):
         if current_user(request):
             return RedirectResponse("/app", status_code=303)
         g = google_button("Continue with Google")
-        inner = ("<h1>Get your booking page</h1><p class=note style='margin-top:0'>Sign in or create an account. "
-                 "Free, and no password to remember.</p>"
+        inner = ("<h1>Get your booking page</h1><p class=lede>Sign in or create an account. "
+                 "Free, and no password to remember.</p><div style='height:20px'></div>"
                  + (f"<div class=perr>{esc(error)}</div>" if error else "")
                  + (g + "<div class=or>or</div>" if g else "")
                  + "<form method=post action='/login' style='max-width:none'>"
                  "<label for=e>Your email</label><input id=e name=email type=email autocomplete=email required>"
                  "<input name=website style='display:none' tabindex=-1 autocomplete=off>"
-                 "<button class=btn type=submit style='width:100%'>Email me a sign-in link</button></form>"
-                 "<p class=note>By signing in you agree to the <a href='/terms'>terms</a> and "
-                 "<a href='/privacy'>privacy policy</a>.</p>")
-        return card("Sign in", inner)
+                 "<button class=btn type=submit style='width:100%'>Email me a sign-in link</button></form>")
+        return card("Sign in", inner, under="By signing in you agree to the <a href='/terms'>terms</a> and "
+                                            "<a href='/privacy'>privacy policy</a>.")
 
     @app.post("/login", response_class=HTMLResponse)
     def login_send(request: Request, email: str = Form(...), website: str = Form("")):
@@ -338,29 +350,35 @@ def register(app, ctx):
         link = f"{base_url()}/login/{token}"
         text = (f"Here's your sign-in link for Schrödinger's Meeting:\n\n{link}\n\n"
                 "It works once and expires in 30 minutes. If you didn't ask for this, ignore this email.\n")
-        body_html = ("<div style='font-family:Inter,system-ui,sans-serif;font-size:15px;line-height:1.6;color:#111;max-width:480px'>"
-                     "<p>Here&rsquo;s your sign-in link for Schr&ouml;dinger&rsquo;s Meeting.</p>"
-                     f"<p><a href='{html.escape(link)}' style='display:inline-block;background:#0F7B5F;color:#fff;"
-                     "padding:12px 20px;border-radius:12px;text-decoration:none;font-weight:600'>Sign in</a></p>"
-                     "<p style='color:#6B6B66;font-size:13px'>It works once and expires in 30 minutes. "
-                     "If you didn&rsquo;t ask for this, ignore this email.</p></div>")
+        body_html = design.email_html(
+            heading="Sign in to Schr\u00f6dinger\u2019s Meeting",
+            intro="Press the button to sign in. No password needed.",
+            buttons=[("Sign in", link, "primary")],
+            note="The link works once and expires in 30 minutes. If you didn&rsquo;t ask for this, ignore this email.")
         snd = sender()
         import inspect
         kw = {"body_html": body_html} if "body_html" in inspect.signature(snd.send).parameters else {}
         snd.send(email, "Your sign-in link", text, **kw)
-        return card("Check your email", f"<h1>Check your email</h1><p>We sent a sign-in link to <b>{esc(email)}</b>.</p>"
-                    "<p class=note>It expires in 30 minutes. Check spam if it doesn't arrive.</p>")
+        return card("Check your email",
+                    "<div style='text-align:center'><div class=ds-mark><svg viewBox='0 0 24 24' aria-hidden='true'>"
+                    "<rect x='3' y='5' width='18' height='14' rx='2'/><path d='m3 7 9 6 9-6'/></svg></div>"
+                    f"<h1>Check your email</h1><p class=lede>We sent a sign-in link to <b style='color:var(--ink)'>{esc(email)}</b>.</p></div>",
+                    under="It expires in 30 minutes. Check spam if it doesn&rsquo;t arrive. "
+                          "<a href='/login'>Use a different email</a>")
 
     @app.get("/login/{token}", response_class=HTMLResponse)
     def login_confirm(token: str):
         # GET never signs in (email scanners open links); the button does.
         row = store.peek_login_code(token)
         if not row:
-            return card("Link expired", "<h1>That link has expired</h1><p class=note>Links work once, for 30 minutes.</p>"
-                        "<a class=btn href='/login'>Get a new link</a>")
-        return card("Sign in", f"<h1>Sign in</h1><p>as <b>{esc(row['email'])}</b></p>"
+            return card("Link expired",
+                        f"<div style='text-align:center'><div class='ds-mark grey'>{design.LOCK}</div>"
+                        "<h1>That link has expired</h1><p class=lede>Sign-in links work once, for 30 minutes.</p></div>"
+                        "<a class=btn href='/login' style='width:100%'>Get a new link</a>")
+        return card("Sign in", f"<h1>Sign in</h1><p class=lede>as <b style='color:var(--ink)'>{esc(row['email'])}</b></p>"
                     f"<form method=post action='/login/{esc(token)}' style='max-width:none'>"
-                    "<button class=btn type=submit style='width:100%'>Continue</button></form>")
+                    "<button class=btn type=submit style='width:100%'>Continue</button></form>",
+                    under="Not you? Just close this page.")
 
     @app.post("/login/{token}")
     def login_finish(request: Request, token: str):
@@ -489,7 +507,8 @@ def register(app, ctx):
         suggestion = store.clean_link_name(u["name"] or u["email"].split("@")[0])[:30]
         if handle_problem(suggestion, u):
             suggestion = ""
-        inner = ("<h1>Welcome</h1><p class=note style='margin-top:0'>Two quick things and your booking page is ready.</p>"
+        inner = ("<div class=steps><span class=on></span><span></span></div>"
+                 "<p class=ds-eyebrow>Step 1 of 2</p><h1>Welcome</h1><p class=lede>Two quick things and your booking page is ready.</p>"
                  + (f"<div class=perr>{esc(error)}</div>" if error else "")
                  + "<form method=post action='/app/welcome' style='max-width:none'>"
                  f"<label for=n>Your name</label><input id=n name=name required maxlength=80 value='{esc(u['name'])}'>"
@@ -571,7 +590,7 @@ def register(app, ctx):
                                                   if notice == "defaults" else ""),
             defaults=store.get_settings(f"u:{u['id']}:"), page_path=lambda sl: f"/{u['handle']}/{sl}",
             standing_pages=user_pages_map(u), standing_title="Your meeting types",
-            heading="Your booking links", nav=nav_html(u, "/app") + publink(u))
+            heading=greeting(u, zone), nav=nav_html(u, "/app"), after_heading=publink(u), subtitle="")
         return HTMLResponse(html_)
 
     @app.post("/app/links")
@@ -683,46 +702,90 @@ def register(app, ctx):
         return RedirectResponse("/app/types", status_code=303)
 
     # ------------------------------------------------------------ portal: calendars
+    CAL_ICON = ("<svg viewBox='0 0 24 24' aria-hidden='true'><rect x='3' y='5' width='18' height='16' rx='2'/>"
+                "<path d='M3 10h18M8 3v4M16 3v4'/></svg>")
+    LINK_ICON = ("<svg viewBox='0 0 24 24' aria-hidden='true'><path d='M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1'/>"
+                 "<path d='M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1'/></svg>")
+    CHEV = "<svg class=chev viewBox='0 0 24 24' aria-hidden='true'><path d='m9 6 6 6-6 6'/></svg>"
+
+    def connect_buttons():
+        out = ""
+        if google_ready():
+            out += (f"<a class=cbtn href='/auth/google?connect=1'><span class='ic g'>{CAL_ICON}</span>"
+                    f"<span class=tx><b>Google Calendar</b><span>Gmail and Google Workspace</span></span>{CHEV}</a>")
+        if microsoft_ready():
+            out += (f"<a class=cbtn href='/auth/microsoft'><span class='ic o'>{CAL_ICON}</span>"
+                    f"<span class=tx><b>Outlook Calendar</b><span>Outlook, Hotmail and Microsoft 365</span></span>{CHEV}</a>")
+        return out
+
+    def ics_form(open_=False):
+        return ("<details class=icsbox" + (" open" if open_ else "") + "><summary>Apple, Fastmail or another calendar? Paste its link</summary>"
+                "<form method=post action='/app/calendars' style='max-width:none'>"
+                "<div class=two><div><label class=t for=u>Calendar address</label>"
+                "<input id=u name=url required placeholder='https://.../calendar.ics'></div>"
+                "<div><label class=t for=lb>Name</label><input id=lb name=label maxlength=60 placeholder='Work'></div></div>"
+                "<ul class=note style='margin:12px 0 0;padding-left:18px'>"
+                "<li><b>iCloud:</b> Calendar app &rarr; share the calendar &rarr; Public Calendar &rarr; copy link.</li>"
+                "<li><b>Google:</b> Settings &rarr; your calendar &rarr; &ldquo;Secret address in iCal format&rdquo;.</li>"
+                "<li><b>Outlook:</b> Settings &rarr; Calendar &rarr; Shared calendars &rarr; Publish &rarr; copy the ICS link.</li></ul>"
+                "<button class=btn type=submit>Add calendar</button></form></details>")
+
+    PRIVACY_NOTE = (f"<div class=pnote>{design.LOCK}<span>We only see when you&rsquo;re busy or free. "
+                    "Never meeting names, guests or notes.</span></div>")
+
+    # ------------------------------------------------------------ portal: calendars
     @app.get("/app/calendars", response_class=HTMLResponse)
     def app_calendars(request: Request, notice: str = "", error: str = ""):
         u, redirect = need_user(request)
         if redirect:
             return redirect
+        cals = store.list_calendars(u["id"])
+        msg = (f"<div class=perr>{esc(error)}</div>" if error else "")
+        if notice in ("connected", "added"):
+            last = cals[-1] if cals else None
+            what = {"google": "Google Calendar", "microsoft": "Outlook"}.get(last["kind"], "Your calendar") if last else "Your calendar"
+            msg += (f"<div class=ds-banner><span class=tick>{design.CHECK}</span>"
+                    f"<span>{what} is connected. Your booking page now checks it too.</span></div>")
+        if not cals:
+            lead = ("Step 2 of 2 \u00b7 takes 10 seconds" if notice == "welcome" else "Takes 10 seconds")
+            inner = ("<div class=calsplit><section class=calpitch>"
+                     f"<div class=chip><span class=dot></span>{lead}</div>"
+                     "<h1>Bring all your calendars into one.</h1>"
+                     "<p>Connect once. People only see times when you&rsquo;re free in every calendar, "
+                     "so double bookings stop happening.</p>"
+                     "<div class=daydemo><div class=dh><span>Tuesday</span><span>9:00 to 17:00</span></div>"
+                     "<div class=dg><span>Work</span><div class=bar><i style='left:10%;width:22%' class=b></i><i style='left:60%;width:12%' class=b></i></div>"
+                     "<span>Personal</span><div class=bar><i style='left:40%;width:14%' class=o></i></div>"
+                     "<span class=fr>You&rsquo;re free</span><div class='bar free'><i style='left:0;width:10%'></i><i style='left:32%;width:8%'></i>"
+                     "<i style='left:54%;width:6%'></i><i style='left:72%;width:28%'></i></div></div></div></section>"
+                     "<section class='panel calbox'><h2>Connect a calendar</h2>"
+                     + connect_buttons() + ics_form() + PRIVACY_NOTE + "</section></div>")
+            return app_page(u, "/app/calendars", "", f"{msg}{inner}", error="")
         rows = []
-        for c in store.list_calendars(u["id"]):
-            kind = {"google": "Google Calendar", "microsoft": "Outlook Calendar"}.get(c["kind"], "Calendar link")
-            err = f"<div class=err>Couldn't read it last time: {esc(c['last_error'][:120])}</div>" if c["last_error"] else ""
-            rows.append(f"<div class=listrow><div><b>{esc(c['label'] or kind)}</b><div class=sub>{kind}</div>{err}</div>"
+        for c in cals:
+            kind = {"google": "Google Calendar", "microsoft": "Outlook"}.get(c["kind"], "Calendar link")
+            ic = {"google": "g", "microsoft": "o"}.get(c["kind"], "l")
+            icon = CAL_ICON if c["kind"] in ("google", "microsoft") else LINK_ICON
+            ok = not c["last_error"]
+            status = ("<span class='tagp on'><span class=dot></span>Connected</span>" if ok
+                      else "<span class='tagp bad'>Can&rsquo;t read it</span>")
+            sub = esc(c["label"] or "") if c["kind"] != "ics" or not c["label"] else esc(c["label"])
+            err = f"<div class=err>{esc(c['last_error'][:120])}</div>" if c["last_error"] else ""
+            rows.append(f"<div class=calrow><span class='ic {ic}'>{icon}</span>"
+                        f"<div class=tx><b>{esc(kind)}</b><span>{sub}</span>{err}</div>{status}"
                         f"<form method=post action='/app/calendars/{esc(c['id'])}/off' style='margin:0'>"
-                        "<button class=sbtn>Disconnect</button></form></div>")
-        g = google_button("Connect Google Calendar", "/auth/google?connect=1")
+                        "<button class=sbtn>Remove</button></form></div>")
+        adds = ""
+        if google_ready():
+            adds += "<a class=addpill href='/auth/google?connect=1'>+ Google</a>"
         if microsoft_ready():
-            g += ("<a class=gbtn href='/auth/microsoft'><svg viewBox='0 0 24 24' aria-hidden='true'>"
-                  "<rect x='3' y='5' width='18' height='16' rx='2' fill='none' stroke='#1F6FA8' stroke-width='1.8'/>"
-                  "<path d='M3 10h18M8 3v4M16 3v4' fill='none' stroke='#1F6FA8' stroke-width='1.8'/></svg>"
-                  "Connect Outlook Calendar</a>")
-        notices = {"welcome": "Your page is ready. Now connect your calendar so people only see times you're free.",
-                   "connected": "Connected. Your busy times will now be blocked out.",
-                   "added": "Added. Your busy times will now be blocked out."}
-        inner = ("<div class=panel><h2>Connected calendars</h2><p class=note style='margin-top:0'>We only ever read "
-                 "when you're busy. Your event names and details are never shown to anyone.</p>"
-                 + ("".join(rows) or "<p class=note>None yet.</p>") + "</div>"
-                 + (f"<div class=panel><h2>Connect in one click</h2><p class=note style='margin-top:0'>Google or Outlook. It stays up to date.</p>{g}</div>" if g else "")
-                 + "<form class=panel method=post action='/app/calendars' style='max-width:none'>"
-                 "<h2>Add a calendar link</h2><p class=note style='margin-top:0'>Works with Google, Outlook, iCloud and most others. "
-                 "Paste your calendar's private iCal (.ics) address.</p>"
-                 "<details style='margin:6px 0 4px'><summary style='cursor:pointer;font-size:14px;font-weight:500'>Where do I find it?</summary>"
-                 "<ul class=note style='margin:8px 0 0;padding-left:18px'>"
-                 "<li><b>Google:</b> calendar.google.com &rarr; Settings &rarr; your calendar &rarr; "
-                 "&ldquo;Secret address in iCal format&rdquo;.</li>"
-                 "<li><b>Outlook / Hotmail:</b> outlook.com &rarr; Settings &rarr; Calendar &rarr; Shared calendars &rarr; "
-                 "Publish a calendar &rarr; &ldquo;Can view when I'm busy&rdquo; &rarr; copy the ICS link.</li>"
-                 "<li><b>iCloud:</b> Calendar app &rarr; share the calendar &rarr; Public Calendar &rarr; copy link.</li></ul></details>"
-                 "<div class=two><div><label class=t for=u>Calendar address</label>"
-                 "<input id=u name=url required placeholder='https://calendar.google.com/calendar/ical/.../basic.ics'></div>"
-                 "<div><label class=t for=lb>Name</label><input id=lb name=label maxlength=60 placeholder='Work'></div></div>"
-                 "<button class=btn type=submit>Add calendar</button></form>")
-        return app_page(u, "/app/calendars", "Calendars", inner, notice=notices.get(notice, ""), error=error)
+            adds += "<a class=addpill href='/auth/microsoft'>+ Outlook</a>"
+        adds += "<a class=addpill href='#' onclick=\"document.querySelector('.icsbox').open=true;return false\">+ Calendar link</a>"
+        inner = (f"<div class=calwrap>{msg}<h1 class=big>Your calendars</h1>"
+                 f"<div class='panel callist'>{''.join(rows)}</div>"
+                 f"<div class=addrow>{adds}</div>{ics_form()}"
+                 f"<a class=btn href='/{esc(u['handle'])}' target=_blank>See my booking page</a>{PRIVACY_NOTE}</div>")
+        return app_page(u, "/app/calendars", "", inner)
 
     @app.post("/app/calendars")
     def app_calendars_add(request: Request, url: str = Form(...), label: str = Form("")):
@@ -831,8 +894,11 @@ def register(app, ctx):
     def profile(handle: str, embed: str = ""):
         u = store.get_user_by_handle(handle.lower())
         if not u or handle.lower() in RESERVED:
-            return HTMLResponse(ui.message_page("Not found", "Page not found", "Check the link you were sent."),
-                                status_code=404)
+            inner = ("<h1>We can&rsquo;t find that page</h1>"
+                     "<p class=lede>The link may be mistyped, or the booking page has moved. "
+                     "Check the link you were sent.</p>"
+                     "<div style='margin-top:28px'><a class='ds-btn ghost' href='/'>Go to the home page</a></div>")
+            return HTMLResponse(design.simple_page("Not found", inner), status_code=404)
         look = {"embed": embed == "1", "theme": ""}
         q = ui.look_query(look)
         items = "".join(

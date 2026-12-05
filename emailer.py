@@ -25,7 +25,7 @@ class EmailSender:
 class DevConsoleSender(EmailSender):
     def send(self, to, subject, body_text, body_html=None, ics=None, ics_method=None):
         OUTBOX.append({
-            "to": to, "subject": subject, "body": body_text,
+            "to": to, "subject": subject, "body": body_text, "html": body_html,
             "ics_method": ics_method, "has_ics": bool(ics),
         })
         print("=" * 64)

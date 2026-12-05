@@ -59,13 +59,13 @@ r = c.post("/app/welcome", data={"name": "Sam Taylor", "handle": "Sam Taylor", "
 u = store.get_user_by_email("sam@example.com")
 check(u["handle"] == "sam-taylor" and u["name"] == "Sam Taylor", "welcome saves name and link")
 check([p["slug"] for p in store.list_pages(u["id"])] == ["quick", "intro"], "two starter meeting types made")
-check("Connect Google Calendar" in r.text and "Add a calendar link" in r.text, "calendars page offers Google and a link")
+check("/auth/google?connect=1" in r.text and "Paste its link" in r.text, "calendars page offers Google and a link")
 
 # --- calendars
 r = c.post("/app/calendars", data={"url": "http://localhost/x.ics", "label": "Bad"})
 check("look like a calendar link" in r.text, "unsafe calendar link refused")
 r = c.post("/app/calendars", data={"url": "https://example.com/work.ics", "label": "Work"})
-check("Added" in r.text and len(store.list_calendars(u["id"])) == 1, "calendar link added")
+check("is connected" in r.text and len(store.list_calendars(u["id"])) == 1, "calendar link added")
 
 # --- public pages
 r = c.get("/sam-taylor")
@@ -184,7 +184,7 @@ store.update_user(gu["id"], handle="gee")
 anon = TestClient(webapp.app, base_url="https://testserver")
 check(anon.get("/auth/microsoft", follow_redirects=False).headers["location"] == "/login",
       "Outlook connect needs you signed in (it is never a way to sign in)")
-check("Connect Outlook Calendar" in g.get("/app/calendars").text, "calendars page shows Connect Outlook")
+check("/auth/microsoft" in g.get("/app/calendars").text, "calendars page shows Connect Outlook")
 r = g.get("/auth/microsoft", follow_redirects=False)
 loc = r.headers["location"]
 check(loc.startswith("https://login.microsoftonline.com/common/") and "Calendars.ReadBasic" in loc
@@ -197,7 +197,7 @@ r = g.get(f"/auth/microsoft/callback?code=x&state={mstate}", follow_redirects=Fa
 mcal = [x for x in store.list_calendars(gu["id"]) if x["kind"] == "microsoft"]
 check(r.headers["location"] == "/app/calendars?notice=connected" and len(mcal) == 1
       and mcal[0]["label"] == "pat@hotmail.com", "Outlook connected and named by its email")
-check("Outlook Calendar" in g.get("/app/calendars").text, "connected Outlook listed")
+check("/auth/microsoft" in g.get("/app/calendars").text, "connected Outlook listed")
 ms_calls.clear()
 blocks = accounts.microsoft_busy(dict(mcal[0]), datetime(2026, 12, 8, tzinfo=timezone.utc),
                                  datetime(2026, 12, 12, tzinfo=timezone.utc))
