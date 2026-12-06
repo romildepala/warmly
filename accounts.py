@@ -99,7 +99,7 @@ class CalendarHTTPError(Exception):
 
 def friendly_calendar_error(kind, err):
     """Plain-language reason shown on the calendars page."""
-    e = (err or "").lower()
+    e = (err or "").lower().replace("http error ", "http ")
     name = {"google": "Google", "microsoft": "Outlook"}.get(kind)
     if name and any(k in e for k in ("http 401", "http 403", "invalid_grant", "consent", "accessdenied", "interaction_required")):
         return f"{name} needs reconnecting. Remove it, then connect it again."
