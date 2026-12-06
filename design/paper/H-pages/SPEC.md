@@ -25,6 +25,7 @@ Designs: Paper, page "H. Pages per company" (PNG and JSX files are in this folde
 8. Limits apply per page. The per-link-per-day limit counts per page. The per-IP limit stays per IP.
 9. Home shows every page. `/app` lists every page on the account, live or not, as one card each (H7). The card shows the page name, its full link with "Open" and "Copy link", every meeting type on that page with its own link (`/<page link>/<slug>`) and "Copy link", and the line "Invites and meetings go to <email>". Below the cards is "Add another booking link", which goes to `/app/pages/new`. "Coming up" tags each meeting with its page name. A new page appears on Home straight away, without switching to it.
 10. The page's email decides its calendar (H8). The app only reads free/busy and never writes events into calendars. A booking's .ics invite is emailed to the page's "Invites go to" address, so the meeting appears in whichever calendar owns that email: an MVRX page with romil@mvrxlabs.com puts its meetings in the MVRX calendar. The add form says this under "Invites go to". There is no separate calendar picker. Rule 2 is unchanged: every connected calendar still counts as busy on every page.
+11. Replies reach the page owner (owner approved 2026-12-06). Mail is still sent from hi@schrodingersmeeting.com, but every email to a booker or guest about a meeting has `Reply-To:` set to that meeting's page email. This covers the invite, "still keen?", moved, cancelled and reminder emails. So a reply to an MVRX booking lands in romil@mvrxlabs.com. Emails to the host keep no Reply-To, or hi@. Code contract: `EmailSender.send(..., reply_to=None)` sets the header, and every sender subclass (SMTP, console) accepts it.
 
 ## Data model
 
@@ -87,3 +88,4 @@ These run on a brand-new account each time.
 8. Page 2's host invite goes to page 2's email. The booker's invite shows page 2's name and never page 1's.
 9. `/app` (Home) shows both pages' links. Each link appears with its own meeting types: page 1's "Board call" is next to page 1's link, and page 2's "Pitch" is next to page 2's link. A page that isn't live yet is still listed.
 10. Page 2's invite (with its .ics) goes to page 2's email, which is check 8.
+11. (local) The booker's invite on page 2 has Reply-To = page 2's email. On page 1 it is the host's email.
