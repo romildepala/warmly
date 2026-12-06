@@ -6,7 +6,9 @@
 //   node e2e/live_test.js book    <outdir> <guest-email>
 //   node e2e/live_test.js vote    <outdir> <vote-link> <yes|dont_mind|no> <tag>
 //   node e2e/live_test.js email   <outdir> <html-file> <tag>      (screenshot a saved email)
+//   node e2e/live_test.js check   <outdir> <path> <tag> [text ...]  (signed-in host page must contain each text)
 //   node e2e/live_test.js report  <outdir>                         (index.html of every shot)
+//   GUESTS="a@x.com, b@x.com" on the book stage adds guests; EXPECT="text|text" on vote checks the page after voting.
 //
 // Each stage records a video and writes NN-name.png plus a line in steps.jsonl
 // ("ok" true/false + what was checked). State (cookies, handle) lives in <outdir>.
@@ -122,6 +124,12 @@ const noError = page => ['no server error', async () => !(await page.content()).
       meta.picked = picked; saveMeta();
       await page.fill('input[name=name]', 'Test Guest');
       await page.fill('input[name=email]', guest);
+      if (process.env.GUESTS) {
+        await page.click('summary:has-text("Add guests")');
+        await page.fill('textarea[name=guests]', process.env.GUESTS);
+        meta.guests = process.env.GUESTS; saveMeta();
+        await shot(page, 'guests-added', [['guest box filled', async () => (await page.inputValue('textarea[name=guests]')).length > 0]]);
+      }
       await page.click('#go');
       await page.waitForLoadState('networkidle');
       await shot(page, 'booked', [['says Booked', has(page, 'Booked')], noError(page)]);
@@ -137,7 +145,13 @@ const noError = page => ['no server error', async () => !(await page.content()).
       await page.locator(`form button:has-text("${label}")`).first().click();
       await page.waitForLoadState('networkidle');
       const after = choice === 'no' ? [['shows off', has(page, 'This one')]] : [['saved banner', has(page, 'ds-banner')]];
-      await shot(page, `voted-${choice}-${tag}`, [...after, noError(page)]);
+      const expect = (process.env.EXPECT || '').split('|').filter(Boolean).map(t => ['shows: ' + t, has(page, t)]);
+      await shot(page, `voted-${choice}-${tag}`, [...after, ...expect, noError(page)]);
+    }
+    if (stage === 'check') {
+      const [p, tag, ...texts] = args;
+      await page.goto(BASE + p);
+      await shot(page, `check-${tag}`, [...texts.map(t => ['shows: ' + t, has(page, t)]), noError(page)]);
     }
     if (stage === 'email') {
       const [file, tag] = args;
