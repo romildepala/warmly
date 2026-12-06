@@ -24,6 +24,8 @@ import store  # noqa: E402
 store.DB_PATH = str(d / "test.db")
 from fastapi.testclient import TestClient  # noqa: E402
 import app as webapp  # noqa: E402
+import accounts as _acc0  # noqa: E402
+_REAL_HTTP = _acc0._http_json
 import emailer  # noqa: E402
 import accounts  # noqa: E402
 from calmerge.model import Busy  # noqa: E402
@@ -234,9 +236,9 @@ check(anon.get("/auth/microsoft", follow_redirects=False).headers["location"] ==
 check("/auth/microsoft" in g.get("/app/calendars").text, "calendars page shows Connect Outlook")
 r = g.get("/auth/microsoft", follow_redirects=False)
 loc = r.headers["location"]
-check(loc.startswith("https://login.microsoftonline.com/common/") and "Calendars.ReadBasic" in loc
-      and "Calendars.Read+" not in loc and "auth%2Fmicrosoft%2Fcallback" in loc,
-      "Outlook asks only for basic calendar access, back to our callback")
+check(loc.startswith("https://login.microsoftonline.com/common/") and "Calendars.Read" in loc
+      and "Calendars.ReadWrite" not in loc and "auth%2Fmicrosoft%2Fcallback" in loc,
+      "Outlook asks only for read access to the calendar, back to our callback")
 mstate = re.search(r"state=([^&]+)", loc).group(1)
 check(g.get("/auth/microsoft/callback?code=x&state=wrong", follow_redirects=False).headers["location"]
       .startswith("/app/calendars?error"), "Outlook: wrong state refused")
@@ -256,6 +258,43 @@ check(newtok == "rt-1", "Outlook's renewed sign-in token is saved")
 g.get(f"/auth/microsoft/callback?code=x&state={mstate}", follow_redirects=False)
 check(len([x for x in store.list_calendars(gu["id"]) if x["kind"] == "microsoft"]) == 1,
       "reconnecting the same Outlook replaces it, no duplicate")
+
+# Outlook refusing access: the real reason is kept, the page shows plain words
+import io as _io, urllib.error as _ue
+def _graph_403(url, data=None, headers=None, form=False):
+    if "/token" in url:
+        return {"access_token": "at", "refresh_token": "rt-1"}
+    raise _ue.HTTPError(url, 403, "Forbidden", {}, _io.BytesIO(
+        b'{"error":{"code":"ErrorAccessDenied","message":"Access is denied."}}'))
+_orig_http = _REAL_HTTP
+accounts._http_json = _graph_403
+try:
+    accounts.microsoft_busy(dict(mcal[0]), datetime(2026, 12, 8, tzinfo=timezone.utc), datetime(2026, 12, 9, tzinfo=timezone.utc))
+    check(False, "403 should raise")
+except Exception:
+    pass
+accounts._http_json = fake_ms
+# the real _http_json turns an HTTP error into a readable reason
+import urllib.request as _ur
+_real_open = _ur.urlopen
+def _fake_open(req, timeout=0):
+    raise _ue.HTTPError(req.full_url, 403, "Forbidden", {}, _io.BytesIO(
+        b'{"error":{"code":"ErrorAccessDenied","message":"Access is denied."}}'))
+_ur.urlopen = _fake_open
+try:
+    _orig_http("https://graph.microsoft.com/v1.0/me/calendarView")
+    check(False, "should raise")
+except accounts.CalendarHTTPError as e:
+    check("403" in str(e) and "ErrorAccessDenied" in str(e), "Graph's own error reason is kept")
+finally:
+    _ur.urlopen = _real_open
+store.set_calendar_error(mcal[0]["id"], "CalendarHTTPError: HTTP 403 ErrorAccessDenied: Access is denied.")
+page = g.get("/app/calendars").text
+check("Outlook needs reconnecting" in page and "HTTPError" not in page.split("title=")[0][-2000:],
+      "a refused Outlook shows 'needs reconnecting' in plain words")
+check(accounts.friendly_calendar_error("ics", "CalendarHTTPError: HTTP 404") .startswith("That calendar link no longer works"),
+      "dead calendar link explained plainly")
+store.set_calendar_error(mcal[0]["id"], "")
 
 # --- pages
 check("Google API Services User Data Policy" in c.get("/privacy").text and c.get("/terms").status_code == 200,

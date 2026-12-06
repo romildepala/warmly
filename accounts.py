@@ -18,6 +18,7 @@ import os
 import re
 import secrets
 import time as _time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -49,7 +50,7 @@ DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 esc = ui.esc
 
 
-MS_SCOPES = "openid email profile offline_access User.Read Calendars.ReadBasic"
+MS_SCOPES = "openid email profile offline_access User.Read Calendars.Read"
 MS_AUTH = "https://login.microsoftonline.com/common/oauth2/v2.0"
 
 
@@ -72,8 +73,41 @@ def _http_json(url, data=None, headers=None, form=False):
             body = json.dumps(data).encode()
             hdrs["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=body, headers=hdrs)
-    with urllib.request.urlopen(req, timeout=20) as r:
-        return json.loads(r.read() or b"{}")
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        # keep the provider's own reason (e.g. Graph "ErrorAccessDenied", "invalid_grant")
+        detail = ""
+        try:
+            j = json.loads(e.read() or b"{}")
+            err = j.get("error")
+            if isinstance(err, dict):
+                detail = f"{err.get('code', '')}: {err.get('message', '')}"
+            elif err:
+                detail = f"{err}: {(j.get('error_description') or '').splitlines()[0] if j.get('error_description') else ''}"
+        except Exception:
+            pass
+        raise CalendarHTTPError(e.code, detail) from None
+
+
+class CalendarHTTPError(Exception):
+    def __init__(self, status, detail=""):
+        self.status, self.detail = status, detail
+        super().__init__(f"HTTP {status} {detail}".strip())
+
+
+def friendly_calendar_error(kind, err):
+    """Plain-language reason shown on the calendars page."""
+    e = (err or "").lower()
+    name = {"google": "Google", "microsoft": "Outlook"}.get(kind)
+    if name and any(k in e for k in ("http 401", "http 403", "invalid_grant", "consent", "accessdenied", "interaction_required")):
+        return f"{name} needs reconnecting. Remove it, then connect it again."
+    if name:
+        return f"We couldn't reach {name} just now. We'll keep trying."
+    if "http 404" in e or "http 410" in e:
+        return "That calendar link no longer works. Check the link is still shared."
+    return "We couldn't read this calendar link just now. We'll keep trying."
 
 
 # ---------------------------------------------------------------- busy times
@@ -160,7 +194,7 @@ def user_busy(user, fresh=False):
                 if cal["last_error"]:
                     store.set_calendar_error(cal["id"], "")
             except Exception as e:  # one broken calendar shouldn't break the page
-                store.set_calendar_error(cal["id"], f"{type(e).__name__}: {e}")
+                store.set_calendar_error(cal["id"], (f"{type(e).__name__}: {e}")[:500])
         _busy_cache[user["id"]] = (_time.monotonic(), blocks)
         blocks = list(blocks)
     for m in store.held_meetings_for(user["email"]):
@@ -770,7 +804,8 @@ def register(app, ctx):
             status = ("<span class='tagp on'><span class=dot></span>Connected</span>" if ok
                       else "<span class='tagp bad'>Can&rsquo;t read it</span>")
             sub = esc(c["label"] or "") if c["kind"] != "ics" or not c["label"] else esc(c["label"])
-            err = f"<div class=err>{esc(c['last_error'][:120])}</div>" if c["last_error"] else ""
+            err = (f"<div class=err title='{esc(c['last_error'][:300])}'>{esc(friendly_calendar_error(c['kind'], c['last_error']))}</div>"
+                   if c["last_error"] else "")
             rows.append(f"<div class=calrow><span class='ic {ic}'>{icon}</span>"
                         + (f"<div class=tx><b>{esc(c['label'])}</b><span>{esc(kind)}</span>{err}</div>{status}"
                            if c["kind"] == "ics" and c["label"] else
@@ -951,7 +986,7 @@ def ui_privacy():
 <p>Schr&ouml;dinger&rsquo;s Meeting (schrodingersmeeting.com and onlyifkeen.com) is run by MVRX Labs. This page explains what we keep and why, in plain words.</p>
 <h2>What we keep</h2><ul>
 <li><b>Your account:</b> your email address, your name, your link and your booking settings.</li>
-<li><b>Your calendars:</b> if you connect Google Calendar or Outlook Calendar, we keep a token that lets us ask Google or Microsoft when you are <b>busy or free</b>. We never see the names, guests or details of your events. If you paste a calendar link instead, we keep that link and read it only to find your busy times.</li>
+<li><b>Your calendars:</b> if you connect Google Calendar or Outlook Calendar, we keep a token that lets us ask Google or Microsoft when you are <b>busy or free</b>. For Outlook, Microsoft only offers a permission called &ldquo;read your calendars&rdquo;, but we only ask it for the start and end time of each event and whether it marks you busy. We never fetch or keep the names, guests or details of your events. If you paste a calendar link instead, we keep that link and read it only to find your busy times.</li>
 <li><b>Meetings booked through us:</b> the time, the title, where it is, the two people&rsquo;s names and emails, and each person&rsquo;s private answer to &ldquo;still keen?&rdquo;.</li></ul>
 <h2>What we do with it</h2><ul>
 <li>Show people the times you are free, without showing what you are doing at other times.</li>
