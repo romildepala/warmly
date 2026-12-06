@@ -108,6 +108,8 @@ def register(app, ctx: dict):
             kw["initiator_name"] = booker_name
         if "notes" in params:
             kw["notes"] = ""
+        if "tz" in params:
+            kw["tz"] = str(zone)
         mid = store.create_meeting(**kw)
         send_still_keen(mid, names={booker_email: owner_name, owner_email: booker_name}, zone=zone)
         return mid
@@ -403,7 +405,7 @@ def register(app, ctx: dict):
             local = t.astimezone(zone)
             by_day.setdefault(local.strftime("%Y-%m-%d"), []).append(
                 [local.strftime("%H:%M"),
-                 f"{base}/slot?start={t.strftime('%Y-%m-%dT%H:%MZ')}&len={length}{q}"])
+                 f"{base}/slot?start={t.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%MZ')}&len={length}{q}"])
         return HTMLResponse(ui.pick_page(
             base=base, owner=booking.get("owner_name", "me"), intro=booking.get("intro", ""),
             zone=str(zone), lengths=lengths, length=length, slots_by_day=by_day,

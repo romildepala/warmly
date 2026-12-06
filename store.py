@@ -161,6 +161,8 @@ MIGRATIONS = [
     ("meetings", "initiator_name", "TEXT NOT NULL DEFAULT ''"),
     ("meetings", "notes", "TEXT NOT NULL DEFAULT ''"),
     ("booking_links", "user_id", "TEXT"),
+    # host time zone for booked meetings (start_at is stored as UTC); blank = show as stored
+    ("meetings", "tz", "TEXT NOT NULL DEFAULT ''"),
 ]
 
 
@@ -189,16 +191,16 @@ def reset_db():
 
 def create_meeting(*, title, start_at, end_at, where_type, location, meet_url,
                    maps_link, ics_uid, initiator_email, initiator_vote, invitee_email,
-                   initiator_name="", notes=""):
+                   initiator_name="", notes="", tz=""):
     mid = uuid.uuid4().hex
     now = datetime.utcnow().isoformat()
     with _conn() as c:
         c.execute(
             """INSERT INTO meetings (id, ics_uid, sequence, title, start_at, end_at,
-               where_type, location, meet_url, maps_link, initiator_name, notes, status, created_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?, 'held', ?)""",
+               where_type, location, meet_url, maps_link, initiator_name, notes, tz, status, created_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'held', ?)""",
             (mid, ics_uid, 0, title, start_at, end_at, where_type, location,
-             meet_url, maps_link, initiator_name, notes, now),
+             meet_url, maps_link, initiator_name, notes, tz or "", now),
         )
         for email, role, vote in (
             (initiator_email, "initiator", initiator_vote),

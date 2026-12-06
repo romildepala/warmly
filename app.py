@@ -15,7 +15,8 @@ import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -532,6 +533,20 @@ def _not_found_page(what="link"):
     return HTMLResponse(design.simple_page("Link expired", inner), status_code=404)
 
 
+def _local(m, key="start_at"):
+    """A meeting time as the people expect to see it. Booked meetings store UTC
+    plus the host's zone; meetings without a zone are shown as stored."""
+    t = datetime.fromisoformat(m[key])
+    tz = (m.get("tz") if hasattr(m, "get") else None) or ""
+    if tz:
+        try:
+            t = t.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(tz)).replace(tzinfo=None)
+        except Exception:
+            pass
+    return t
+
+
+
 @app.get("/v/{token}", response_class=HTMLResponse)
 def vote_page(token: str, choice: str = "", saved: str = ""):
     # GET never writes - safe against email link scanners.
@@ -540,7 +555,7 @@ def vote_page(token: str, choice: str = "", saved: str = ""):
         return _not_found_page()
     current = saved if saved in gate.VALID else (choice if choice in gate.VALID else (p["vote"] or ""))
     _labels = {"yes": "Yes", "dont_mind": "Don’t mind", "no": "No"}
-    when = datetime.fromisoformat(m["start_at"]).strftime("%a %-d %b, %H:%M")
+    when = _local(m).strftime("%a %-d %b, %H:%M")
     where = ""
     if m["meet_url"]:
         where = "Video call"
@@ -690,7 +705,7 @@ def send_cancel(mid):
                     attendee_emails=emails)
     # identical body to both - the blameless cancel
     body = f"{m['title']} — cancelled.\nThis one's off. You've got the time back."
-    when = datetime.fromisoformat(m["start_at"]).strftime("%a %-d %b, %H:%M")
+    when = _local(m).strftime("%a %-d %b, %H:%M")
     body_html = design.email_html(
         heading="This one\u2019s off", intro="You&rsquo;ve got the time back. It&rsquo;s been taken out of your calendar.",
         details=(m["title"], [when]),

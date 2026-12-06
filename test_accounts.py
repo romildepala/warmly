@@ -104,6 +104,28 @@ finally:
     emailer.DevConsoleSender.send = _real_send
 check(r.status_code == 200 and "Booked" in r.text, "booking still confirms when email sending fails")
 
+# --- a host outside London: the time picked is the time booked and shown
+r = c.post("/app/settings", data={"name": "Sam Taylor", "handle": "sam-taylor", "start": "09:00", "end": "17:00",
+                                  "timezone": "America/New_York", "workdays": ["1", "2", "3", "4", "5"],
+                                  "min_notice_hours": "12", "buffer_min": "15", "days_ahead": "21"})
+ny = ZoneInfo("America/New_York")
+r = guest.get("/sam-taylor/intro")
+ny_starts = re.findall(r"start=([0-9T:\-]+Z)&", r.text)
+ny_local = [datetime.fromisoformat(x.replace("Z", "+00:00")).astimezone(ny) for x in ny_starts]
+check(ny_local and min(h.hour for h in ny_local) >= 9 and max(h.hour for h in ny_local) < 17,
+      f"New York host: offered times are 9-5 New York time: {sorted({h.hour for h in ny_local})}")
+pick, pick_local = next((x, h) for x, h in zip(ny_starts, ny_local) if h.strftime("%H:%M") == "10:00")
+r = guest.get(f"/sam-taylor/intro/slot?start={pick}&len=30")
+check("10:00 to 10:30" in r.text, "New York host: details page shows the time that was picked")
+emailer.OUTBOX.clear()
+r = guest.post("/sam-taylor/intro", data={"start": pick, "length": "30", "name": "Cy", "email": "cy@example.com",
+                                          "where_type": "video"})
+check("Booked" in r.text and "just went" not in r.text, "New York host: booking goes through")
+_m = next(m for m in store.held_meetings() if "cy@example.com" in [p["email"] for p in store.get_participants(m["id"])])
+_tok = next(p["token"] for p in store.get_participants(_m["id"]) if p["email"] == "cy@example.com")
+check(pick_local.strftime("%-d %b, 10:00") in guest.get(f"/v/{_tok}").text,
+      "New York host: vote page shows New York time, not UTC")
+
 # --- the hi@ sender (with fallback) must still accept the designed email
 import inspect as _inspect
 check("body_html" in _inspect.signature(webapp._FallbackSender.send).parameters,
