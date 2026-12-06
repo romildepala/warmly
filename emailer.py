@@ -18,15 +18,16 @@ OUTBOX: list[dict] = []  # dev-mode capture, handy for tests / inspection
 class EmailSender:
     def send(self, to: str, subject: str, body_text: str,
              body_html: str | None = None,
-             ics: str | None = None, ics_method: str | None = None) -> None:
+             ics: str | None = None, ics_method: str | None = None,
+             reply_to: str | None = None) -> None:
         raise NotImplementedError
 
 
 class DevConsoleSender(EmailSender):
-    def send(self, to, subject, body_text, body_html=None, ics=None, ics_method=None):
+    def send(self, to, subject, body_text, body_html=None, ics=None, ics_method=None, reply_to=None):
         OUTBOX.append({
             "to": to, "subject": subject, "body": body_text, "html": body_html,
-            "ics_method": ics_method, "has_ics": bool(ics),
+            "ics_method": ics_method, "has_ics": bool(ics), "reply_to": reply_to,
         })
         print("=" * 64)
         print(f"TO: {to}")
@@ -53,11 +54,13 @@ class GmailSmtpSender(EmailSender):
         # alias of the real mailbox) without extra setup.
         self.from_addr = (from_addr or user).strip()
 
-    def send(self, to, subject, body_text, body_html=None, ics=None, ics_method=None):
+    def send(self, to, subject, body_text, body_html=None, ics=None, ics_method=None, reply_to=None):
         msg = MIMEMultipart("mixed")
         msg["From"] = self.from_addr
         msg["To"] = to
         msg["Subject"] = subject
+        if reply_to:
+            msg["Reply-To"] = reply_to
 
         alt = MIMEMultipart("alternative")
         alt.attach(MIMEText(body_text, "plain", "utf-8"))

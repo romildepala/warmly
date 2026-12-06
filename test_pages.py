@@ -129,6 +129,10 @@ check(cara and "Harbour Labs" in cara[0]["subject"] and all("Ann Lee" not in (x[
                                                              and "annlee" not in x["body"] and "ann@example.com" not in x["body"]
                                                              for x in cara),
       "the booker's invite shows page 2's name and never page 1's")
+check(all(x.get("reply_to") == "ann@harbour.io" for x in cara),
+      "replies to the booker's emails go to page 2's email")
+check(all(not x.get("reply_to") for x in emailer.OUTBOX if x["to"] == "ann@harbour.io"),
+      "the host's own copy has no reply-to")
 accounts._busy_cache.clear()
 check(s2[0] not in slots("/annlee/intro"), "a booking on page 2 takes that time off page 1")
 check(s2[0] not in slots("/harbour/intro"), "and off page 2")

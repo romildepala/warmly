@@ -112,21 +112,47 @@ class _RoutingSender:
     def __init__(self, owner, public):
         self.owner, self.public = owner, public
 
-    def send(self, to, subject, body_text, body_html=None, ics=None, ics_method=None):
-        return self.owner.send(to, subject, body_text, body_html=body_html,
-                               ics=ics, ics_method=ics_method)
+    def send(self, to, subject, body_text, body_html=None, ics=None, ics_method=None, reply_to=None):
+        kw = dict(body_html=body_html, ics=ics, ics_method=ics_method)
+        if reply_to:
+            kw["reply_to"] = reply_to
+        return self.owner.send(to, subject, body_text, **kw)
 
     def is_owner_meeting(self, m):
         return any((p["email"] or "").strip().lower() in OWNER_EMAILS
                    for p in store.get_participants(m["id"]))
 
-    def for_meeting(self, m):
+    def _base_for(self, m):
         if self.public is None or self.is_owner_meeting(m):
             return self.owner
         return self.public
 
+    def for_meeting(self, m):
+        """The sender for this meeting's emails. Replies from anyone but the
+        host go to the host's page email (the address the booking page sends
+        invites to), never to the shared hi@ mailbox."""
+        host = next((p["email"] for p in store.get_participants(m["id"]) if p["role"] == "invitee"), "")
+        return _ReplyToHost(self._base_for(m), host)
+
     def organizer_for(self, m):
-        return ORGANIZER_EMAIL if self.for_meeting(m) is self.owner else PUBLIC_FROM
+        return ORGANIZER_EMAIL if self._base_for(m) is self.owner else PUBLIC_FROM
+
+
+class _ReplyToHost:
+    """Wraps a sender so every email to someone other than the host carries
+    Reply-To: <host's page email>."""
+
+    def __init__(self, base, host_email):
+        self.base, self.host = base, (host_email or "").strip()
+
+    # explicit signature: callers check for body_html before sending the designed email
+    def send(self, to, subject, body_text, body_html=None, ics=None, ics_method=None, reply_to=None):
+        if reply_to is None and self.host and (to or "").strip().lower() != self.host.lower():
+            reply_to = self.host
+        kw = dict(body_html=body_html, ics=ics, ics_method=ics_method)
+        if reply_to:
+            kw["reply_to"] = reply_to
+        return self.base.send(to, subject, body_text, **kw)
 
 
 _public_sender = None
@@ -145,8 +171,10 @@ class _FallbackSender:
         self.first, self.backup = first, backup
 
     # explicit signature: callers check for body_html before sending the designed email
-    def send(self, to, subject, body_text, body_html=None, ics=None, ics_method=None):
+    def send(self, to, subject, body_text, body_html=None, ics=None, ics_method=None, reply_to=None):
         kw = dict(body_html=body_html, ics=ics, ics_method=ics_method)
+        if reply_to:
+            kw["reply_to"] = reply_to
         try:
             return self.first.send(to, subject, body_text, **kw)
         except Exception as e:  # noqa: BLE001
