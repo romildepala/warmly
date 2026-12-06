@@ -125,7 +125,7 @@ def register(app, ctx: dict):
             quorum = 0  # you and the booker decide; guests' answers go to the host as totals
             kw.update(guests=list(guests), keen_check=1 if booking.get("keen_check", True) else 0,
                       quorum=quorum, book_path=booking.get("book_path", ""),
-                      nudges=booking.get("nudges", "24,2"))
+                      nudges=booking.get("nudges", "24,2"), profile_id=booking.get("profile_id", ""))
         mid = store.create_meeting(**kw)
         more = (f" and {len(guests)} other" + ("s" if len(guests) > 1 else "")) if guests else ""
         names = {booker_email: owner_name + more, owner_email: booker_name + more}

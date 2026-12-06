@@ -151,6 +151,24 @@ SCHEMA = [
         active        INTEGER NOT NULL DEFAULT 1,
         created_at    TEXT NOT NULL
     )""",
+    """CREATE TABLE IF NOT EXISTS profiles (
+        id                 TEXT PRIMARY KEY,
+        user_id            TEXT NOT NULL,
+        handle             TEXT NOT NULL UNIQUE,
+        name               TEXT NOT NULL DEFAULT '',
+        email              TEXT NOT NULL,
+        email_confirmed_at TEXT,
+        active             INTEGER NOT NULL DEFAULT 1,
+        created_at         TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS profile_confirm_codes (
+        token       TEXT PRIMARY KEY,
+        profile_id  TEXT NOT NULL,
+        email       TEXT NOT NULL,
+        expires_at  TEXT NOT NULL,
+        used_at     TEXT,
+        created_at  TEXT NOT NULL
+    )""",
     """CREATE TABLE IF NOT EXISTS portal_settings (
         key           TEXT PRIMARY KEY,
         value         TEXT NOT NULL
@@ -180,6 +198,9 @@ MIGRATIONS = [
     ("users", "nudges", "TEXT NOT NULL DEFAULT '24,2'"),
     ("users", "daily_max", "INTEGER NOT NULL DEFAULT 0"),
     ("users", "holidays", "TEXT NOT NULL DEFAULT 'auto'"),
+    ("user_pages", "profile_id", "TEXT NOT NULL DEFAULT ''"),
+    ("meetings", "profile_id", "TEXT NOT NULL DEFAULT ''"),
+    ("booking_links", "profile_id", "TEXT NOT NULL DEFAULT ''"),
 ]
 
 
@@ -209,18 +230,18 @@ def reset_db():
 def create_meeting(*, title, start_at, end_at, where_type, location, meet_url,
                    maps_link, ics_uid, initiator_email, initiator_vote, invitee_email,
                    initiator_name="", notes="", tz="", cancel_emails=1, guests=(),
-                   keen_check=1, quorum=0, book_path="", nudges="24,2"):
+                   keen_check=1, quorum=0, book_path="", nudges="24,2", profile_id=""):
     mid = uuid.uuid4().hex
     now = datetime.utcnow().isoformat()
     with _conn() as c:
         c.execute(
             """INSERT INTO meetings (id, ics_uid, sequence, title, start_at, end_at,
                where_type, location, meet_url, maps_link, initiator_name, notes, tz, cancel_emails,
-               keen_check, quorum, book_path, nudges, status, created_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'held', ?)""",
+               keen_check, quorum, book_path, nudges, profile_id, status, created_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'held', ?)""",
             (mid, ics_uid, 0, title, start_at, end_at, where_type, location,
              meet_url, maps_link, initiator_name, notes, tz or "", 1 if cancel_emails else 0,
-             1 if keen_check else 0, int(quorum or 0), book_path or "", nudges or "", now),
+             1 if keen_check else 0, int(quorum or 0), book_path or "", nudges or "", profile_id or "", now),
         )
         for email, role, vote in (
             (initiator_email, "initiator", initiator_vote),
@@ -331,7 +352,7 @@ def link_name_problem(name):
     return ""
 
 
-def create_link(*, slug, minutes, title, mode="always", days=7, note="", name="", user_id=None):
+def create_link(*, slug, minutes, title, mode="always", days=7, note="", name="", user_id=None, profile_id=""):
     """mode: 'always', 'once' (closes after one booking) or 'days' (expires).
     name: optional custom link name (checked with link_name_problem first)."""
     from datetime import timedelta
@@ -343,8 +364,8 @@ def create_link(*, slug, minutes, title, mode="always", days=7, note="", name=""
     expires = (now + timedelta(days=int(days))).isoformat() if mode == "days" else None
     with _conn() as c:
         c.execute("""INSERT INTO booking_links (code, slug, minutes, title, mode, expires_at,
-                     note, active, created_at, user_id) VALUES (?,?,?,?,?,?,?,1,?,?)""",
-                  (code, slug, int(minutes), title, mode, expires, note, now.isoformat(), user_id))
+                     note, active, created_at, user_id, profile_id) VALUES (?,?,?,?,?,?,?,1,?,?,?)""",
+                  (code, slug, int(minutes), title, mode, expires, note, now.isoformat(), user_id, profile_id or ""))
     return code
 
 
@@ -553,14 +574,15 @@ def set_calendar_error(cid, err):
 PAGE_FIELDS = {"cancel_emails", "keen_check", "max_guests", "quorum"}
 
 
-def add_page(uid, *, slug, title, minutes, cancel_emails=-1, keen_check=1, max_guests=5, quorum=0):
+def add_page(uid, *, slug, title, minutes, cancel_emails=-1, keen_check=1, max_guests=5, quorum=0,
+             profile_id=""):
     pid = uuid.uuid4().hex
     with _conn() as c:
         c.execute("""INSERT INTO user_pages (id, user_id, slug, title, minutes, active, cancel_emails,
-                     keen_check, max_guests, quorum, created_at)
-                     VALUES (?,?,?,?,?,1,?,?,?,?,?)""",
+                     keen_check, max_guests, quorum, profile_id, created_at)
+                     VALUES (?,?,?,?,?,1,?,?,?,?,?,?)""",
                   (pid, uid, slug, title, int(minutes), int(cancel_emails), int(keen_check),
-                   int(max_guests), int(quorum), _now()))
+                   int(max_guests), int(quorum), profile_id or "", _now()))
     return pid
 
 
@@ -590,15 +612,120 @@ def set_dropped(participant_id):
         c.execute("UPDATE participants SET dropped=1 WHERE id=?", (participant_id,))
 
 
-def list_pages(uid, active_only=True):
+def list_pages(uid, active_only=True, profile_id=""):
+    """Meeting types of one booking page ('' = the account's first page)."""
     with _conn() as c:
-        q = "SELECT * FROM user_pages WHERE user_id=?" + (" AND active=1" if active_only else "")
-        return c.all(q + " ORDER BY minutes, created_at", (uid,))
+        q = "SELECT * FROM user_pages WHERE user_id=? AND profile_id=?" + (" AND active=1" if active_only else "")
+        return c.all(q + " ORDER BY minutes, created_at", (uid, profile_id or ""))
 
 
-def get_page(uid, slug):
+def get_page(uid, slug, profile_id=""):
     with _conn() as c:
-        return c.one("SELECT * FROM user_pages WHERE user_id=? AND slug=? AND active=1", (uid, slug))
+        return c.one("SELECT * FROM user_pages WHERE user_id=? AND slug=? AND profile_id=? AND active=1",
+                     (uid, slug, profile_id or ""))
+
+
+# ---- booking pages ("profiles" in code). The account itself is the first page (id '').
+MAX_PROFILES = 10
+
+
+def handle_in_use(handle):
+    h = (handle or "").strip().lower()
+    with _conn() as c:
+        return bool(c.one("SELECT id FROM users WHERE handle=?", (h,))
+                    or c.one("SELECT id FROM profiles WHERE handle=?", (h,)))
+
+
+def profile_handle_taken(handle):
+    """Any page (even a removed one) holds its link name for good, so an old link never points somewhere new."""
+    with _conn() as c:
+        return bool(c.one("SELECT id FROM profiles WHERE handle=?", ((handle or "").strip().lower(),)))
+
+
+def add_profile(uid, *, handle, name, email):
+    pid = uuid.uuid4().hex
+    with _conn() as c:
+        c.execute("""INSERT INTO profiles (id, user_id, handle, name, email, active, created_at)
+                     VALUES (?,?,?,?,?,1,?)""",
+                  (pid, uid, handle.strip().lower(), name.strip()[:80], email.strip().lower(), _now()))
+    return pid
+
+
+def get_profile(pid):
+    with _conn() as c:
+        return c.one("SELECT * FROM profiles WHERE id=?", (pid,))
+
+
+def get_profile_by_handle(handle):
+    with _conn() as c:
+        return c.one("SELECT * FROM profiles WHERE handle=? AND active=1", ((handle or "").strip().lower(),))
+
+
+def list_profiles(uid):
+    with _conn() as c:
+        return c.all("SELECT * FROM profiles WHERE user_id=? AND active=1 ORDER BY created_at", (uid,))
+
+
+def update_profile(uid, pid, **fields):
+    fields = {k: v for k, v in fields.items() if k in {"name", "email", "email_confirmed_at"}}
+    if fields:
+        with _conn() as c:
+            c.execute(f"UPDATE profiles SET {', '.join(k + '=?' for k in fields)} WHERE id=? AND user_id=?",
+                      (*fields.values(), pid, uid))
+
+
+def remove_profile(uid, pid):
+    """The link stops taking bookings (and frees nothing: the link name stays reserved to this account)."""
+    with _conn() as c:
+        c.execute("UPDATE profiles SET active=0 WHERE id=? AND user_id=?", (pid, uid))
+
+
+def make_profile_code(pid, email, hours=24):
+    """A new link replaces any earlier unused one, so only the latest address can be confirmed."""
+    from datetime import timedelta
+    token = secrets.token_urlsafe(24)
+    now = datetime.utcnow()
+    with _conn() as c:
+        c.execute("UPDATE profile_confirm_codes SET used_at=? WHERE profile_id=? AND used_at IS NULL",
+                  (now.isoformat(), pid))
+        c.execute("""INSERT INTO profile_confirm_codes (token, profile_id, email, expires_at, created_at)
+                     VALUES (?,?,?,?,?)""",
+                  (token, pid, email.strip().lower(), (now + timedelta(hours=hours)).isoformat(), now.isoformat()))
+    return token
+
+
+def count_profile_codes_since(pid, since_iso):
+    with _conn() as c:
+        row = c.one("SELECT COUNT(*) AS n FROM profile_confirm_codes WHERE profile_id=? AND created_at >= ?",
+                    (pid, since_iso))
+        return int(row["n"]) if row else 0
+
+
+def peek_profile_code(token):
+    with _conn() as c:
+        row = c.one("SELECT * FROM profile_confirm_codes WHERE token=?", (token,))
+    if not row or row["used_at"] or row["expires_at"] < _now():
+        return None
+    return row
+
+
+def use_profile_code(token):
+    """Confirms the page's email once. Returns the profile, or None (unknown, used, expired, or the
+    page's email changed since the link was sent)."""
+    row = peek_profile_code(token)
+    if not row:
+        return None
+    with _conn() as c:
+        cur = c.execute("UPDATE profile_confirm_codes SET used_at=? WHERE token=? AND used_at IS NULL",
+                        (_now(), token))
+        if cur.rowcount != 1:
+            return None
+        prof = c.one("SELECT * FROM profiles WHERE id=? AND active=1", (row["profile_id"],))
+        if not prof:
+            return None
+        # the address in the link becomes the page's email (a change of email only takes effect here)
+        c.execute("UPDATE profiles SET email=?, email_confirmed_at=? WHERE id=?", (row["email"], _now(), prof["id"]))
+        return c.one("SELECT * FROM profiles WHERE id=?", (prof["id"],))
 
 
 def remove_page(uid, pid):
@@ -607,18 +734,25 @@ def remove_page(uid, pid):
 
 
 def held_meetings_for(email):
+    """email may be one address or a list (every page's email on an account). Each meeting once."""
+    emails = [e.strip().lower() for e in ([email] if isinstance(email, str) else email) if e]
+    if not emails:
+        return []
     with _conn() as c:
-        return c.all("""SELECT m.* FROM meetings m JOIN participants p ON p.meeting_id = m.id
-                        WHERE m.status IN ('held','pending') AND LOWER(p.email)=?""",
-                     ((email or "").strip().lower(),))
+        return c.all(f"""SELECT m.* FROM meetings m WHERE m.status IN ('held','pending') AND m.id IN
+                        (SELECT meeting_id FROM participants WHERE LOWER(email) IN ({','.join('?' * len(emails))}))""",
+                     tuple(emails))
 
 
 def upcoming_for(email, limit=20):
+    emails = [e.strip().lower() for e in ([email] if isinstance(email, str) else email) if e]
+    if not emails:
+        return []
     now = datetime.utcnow().isoformat()
     with _conn() as c:
-        ms = c.all("""SELECT m.* FROM meetings m JOIN participants p ON p.meeting_id = m.id
-                      WHERE m.status IN ('held','pending') AND m.end_at >= ? AND LOWER(p.email)=?
-                      ORDER BY m.start_at LIMIT ?""", (now, (email or "").strip().lower(), limit))
+        ms = c.all(f"""SELECT m.* FROM meetings m WHERE m.status IN ('held','pending') AND m.end_at >= ?
+                      AND m.id IN (SELECT meeting_id FROM participants WHERE LOWER(email) IN ({','.join('?' * len(emails))}))
+                      ORDER BY m.start_at LIMIT ?""", (now, *emails, limit))
         for m in ms:
             m["people"] = c.all("SELECT email, role, vote FROM participants WHERE meeting_id=?",
                                 (m["id"],))

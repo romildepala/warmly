@@ -37,7 +37,7 @@ RESERVED = {
     "book", "b", "me", "v", "cal", "confirm", "new", "meetings", "login", "logout", "auth", "app",
     "privacy", "terms", "tasks", "embed.js", "static", "api", "admin", "help", "about", "pricing",
     "signup", "settings", "u", "hi", "www", "mail", "support", "favicon.ico", "robots.txt",
-    "schrodinger", "schrodingers-meeting", "onlyifkeen", "team", "blog", "docs", "status",
+    "schrodinger", "schrodingers-meeting", "onlyifkeen", "team", "blog", "docs", "status", "pages",
 }
 GOOGLE_SCOPES = "openid email profile https://www.googleapis.com/auth/calendar.freebusy"
 COMMON_ZONES = ["Europe/London", "Europe/Dublin", "Europe/Lisbon", "Europe/Paris", "Europe/Berlin",
@@ -329,7 +329,7 @@ def user_busy(user, fresh=False):
         blocks += holiday_busy(user, start, end)
         _busy_cache[user["id"]] = (_time.monotonic(), blocks)
         blocks = list(blocks)
-    held = store.held_meetings_for(user["email"])
+    held = store.held_meetings_for(account_emails(user))
     blocks += full_days(user, held)
     for m in held:
         blocks.append(Busy(datetime.fromisoformat(m["start_at"]).replace(tzinfo=timezone.utc),
@@ -356,11 +356,13 @@ def cancel_choice_chips(current, *, with_default=False, name="cancel_emails"):
         for v, t in opts) + "</div>"
 
 
-def booking_for(user, *, minutes, title, page=None):
-    """The settings calcore.bookable_slots needs, for one user."""
+def booking_for(user, *, minutes, title, page=None, profile=None):
+    """The settings calcore.bookable_slots needs, for one booking page of one account."""
+    prof = profile or first_profile(user)
     workdays = [int(x) for x in (user["workdays"] or "1,2,3,4,5").split(",") if x.strip().isdigit()]
     return {
-        "owner_email": user["email"], "owner_name": user["name"] or user["email"].split("@")[0],
+        "owner_email": prof["email"], "owner_name": prof["name"] or prof["email"].split("@")[0],
+        "profile_id": prof["id"],
         "intro": "", "lengths": [int(minutes)], "title": title, "hours": user["hours"] or "09:00-17:00",
         "workdays": workdays or [1, 2, 3, 4, 5], "min_notice_hours": int(user["min_notice_hours"]),
         "buffer_min": int(user["buffer_min"]), "days_ahead": int(user["days_ahead"]),
@@ -370,19 +372,70 @@ def booking_for(user, *, minutes, title, page=None):
         "keen_check": bool(int(page["keen_check"])) if page is not None and page.get("keen_check") is not None else True,
         "max_guests": int(page["max_guests"]) if page is not None and page.get("max_guests") is not None else 5,
         "quorum": int(page["quorum"]) if page is not None and page.get("quorum") is not None else 0,
-        "book_path": f"/{user['handle']}/{page['slug']}" if page is not None else "",
+        "book_path": f"/{prof['handle']}/{page['slug']}" if page is not None else "",
         "nudges": user.get("nudges") if user.get("nudges") is not None else "24,2",
     }, {"timezone": user["timezone"] or "Europe/London"}
 
 
+# ---------------------------------------------------------------- booking pages
+# An account can run several booking pages ("profiles" in code), e.g. personal and one per company.
+# The account itself is always the first page (id ''), so accounts made before pages existed
+# keep their link and meeting types unchanged. Every page shares the account's calendars and hours.
+PAGE_COOKIE = "wpage"
+
+
+def first_profile(user):
+    return {"id": "", "user_id": user["id"], "handle": user["handle"] or "",
+            "name": (user["name"] or user["email"].split("@")[0]).strip(), "email": user["email"],
+            "email_confirmed_at": "signed-in", "active": 1, "first": True}
+
+
+def profiles_of(user):
+    return [first_profile(user)] + store.list_profiles(user["id"])
+
+
+def account_emails(user):
+    """Every address this account's pages invite as host: their meetings block every page."""
+    seen = []
+    for p in profiles_of(user):
+        e = (p["email"] or "").strip().lower()
+        if e and e not in seen:
+            seen.append(e)
+    return seen
+
+
+def is_live(prof):
+    return bool(prof and prof.get("email_confirmed_at"))
+
+
+def resolve_handle(handle):
+    """(user, page) for a public link, or (None, None)."""
+    h = (handle or "").strip().lower()
+    if not h or h in RESERVED:
+        return None, None
+    u = store.get_user_by_handle(h)
+    if u:
+        return u, first_profile(u)
+    prof = store.get_profile_by_handle(h)
+    if prof:
+        u = store.get_user(prof["user_id"])
+        if u and u["handle"]:
+            return u, {**prof, "first": False}
+    return None, None
+
+
 # ---------------------------------------------------------------- small helpers
 def handle_problem(handle, me=None):
+    """me: the account whose own first-page link this is (so keeping your link isn't 'taken').
+    A new page passes me=None: every existing link, your own included, is taken."""
     if not store.LINK_NAME_RE.match(handle or ""):
         return "Use 3 to 40 letters, numbers or dashes"
     if handle in RESERVED:
         return "That one's reserved"
     other = store.get_user_by_handle(handle)
     if other and (not me or other["id"] != me["id"]):
+        return "Already taken"
+    if store.profile_handle_taken(handle):
         return "Already taken"
     return ""
 
@@ -429,6 +482,14 @@ def register(app, ctx):
             return u, RedirectResponse("/app/welcome", status_code=303)
         return u, None
 
+    def current_profile(request, user):
+        """The page being edited in the app (switched with /app/use/<link>); the first page by default."""
+        want = request.cookies.get(PAGE_COOKIE, "")
+        for p in profiles_of(user):
+            if p["id"] == want:
+                return p
+        return first_profile(user)
+
     def limited(request, key, n, per_sec=3600):
         now = _time.monotonic()
         k = (key, ctx["client_ip"](request))
@@ -445,17 +506,38 @@ def register(app, ctx):
                 + (f"<p class=ds-small>{under}</p>" if under else "") + "</main>")
         return HTMLResponse(ui.page(title, body, script=script))
 
-    def nav_html(user, active):
+    def page_switcher(user, cur):
+        profs = profiles_of(user)
+        items = "".join(
+            f"<a href='/app/use/{esc(p['handle'])}' class='{'on' if p['id'] == cur['id'] else ''}'>"
+            f"<b>{esc(p['name'])}</b><span>/{esc(p['handle'])}{'' if is_live(p) else ' · not live yet'}</span></a>"
+            for p in profs if p["handle"])
+        return ("<details class=pgsw><summary><span class=pgdot></span>"
+                f"<span class=pgnm>{esc(cur['name'])}</span><svg viewBox='0 0 24 24' aria-hidden='true'><path d='m6 9 6 6 6-6'/></svg></summary>"
+                f"<div class=menu><div class=em>Your pages</div>{items}"
+                "<a href='/app/pages' class=pgall>Manage pages</a><a href='/app/pages/new' class=pgall>+ Add a page</a></div></details>"
+                "<style>.pgsw{position:relative;margin-right:8px}.pgsw summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;"
+                "border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:14px;font-weight:600;background:#fff}"
+                ".pgsw summary::-webkit-details-marker{display:none}.pgsw summary svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2}"
+                ".pgdot{width:8px;height:8px;border-radius:50%;background:var(--accent)}"
+                ".pgsw .menu{position:absolute;left:0;top:calc(100% + 6px);z-index:20;background:#fff;border:1px solid var(--line);border-radius:14px;"
+                "padding:8px;min-width:240px;box-shadow:0 12px 30px rgba(0,0,0,.08);display:grid;gap:2px}"
+                ".pgsw .menu a{display:grid;padding:8px 10px;border-radius:10px;text-decoration:none;font-size:14px}"
+                ".pgsw .menu a span{color:var(--muted);font-size:12px}.pgsw .menu a.on,.pgsw .menu a:hover{background:var(--soft)}"
+                ".pgsw .menu .em{font-size:12px;color:var(--muted);padding:4px 10px}.pgsw .menu .pgall{color:var(--accent-ink);font-weight:600}</style>")
+
+    def nav_html(user, active, cur=None):
         tabs = [("/app", "Home"), ("/app/types", "Meeting types"), ("/app/calendars", "Calendars"),
-                ("/app/settings", "Hours")]
+                ("/app/settings", "Hours"), ("/app/pages", "Pages")]
+        cur = cur or first_profile(user)
         name = (user["name"] or user["email"].split("@")[0]).strip()
-        nav = ("<header class=topbar>" + design.brand("/app") +
+        nav = ("<header class=topbar>" + design.brand("/app") + page_switcher(user, cur) +
                "<nav class=pillnav>" + "".join(f"<a class='{'on' if href == active else ''}' href='{href}'>{label}</a>"
                                                for href, label in tabs) + "</nav>"
                f"<details class=acct><summary><span class=av>{esc(name[:1].upper())}</span>"
                f"<span class=nm>{esc(name)}</span><svg viewBox='0 0 24 24' aria-hidden='true'><path d='m6 9 6 6 6-6'/></svg></summary>"
                f"<div class=menu><div class=em>{esc(user['email'])}</div>"
-               f"<a href='/{esc(user['handle'])}' target=_blank>Your booking page</a>"
+               f"<a href='/{esc(cur['handle'])}' target=_blank>Your booking page</a>"
                "<a href='/app#links'>Private links</a>"
                "<form method=post action='/logout'><button>Sign out</button></form></div></details></header>")
         if not store.list_calendars(user["id"]) and active != "/app/calendars":
@@ -463,8 +545,8 @@ def register(app, ctx):
                     "<a href='/app/calendars'>Connect a calendar &rarr;</a></div>")
         return nav
 
-    def app_page(user, active, title, inner, *, script="", notice="", error=""):
-        nav = nav_html(user, active)
+    def app_page(user, active, title, inner, *, script="", notice="", error="", cur=None):
+        nav = nav_html(user, active, cur)
         top = ""
         msg = (f"<div class=perr>{esc(error)}</div>" if error else "") + (f"<div class=pok>{esc(notice)}</div>" if notice else "")
         body = (f"<style>{ui.PORTAL_CSS}{ui.APP_CSS}{design.DS_CSS}</style><div class=shell><div class=portal>{nav}{top}{msg}"
@@ -477,10 +559,13 @@ def register(app, ctx):
         first = (user["name"] or "").split(" ")[0]
         return f"Good {part}, {first}" if first else f"Good {part}"
 
-    def publink(user):
-        url = f"{base_url()}/{user['handle']}"
-        return (f"<div class=publink><div><div class=lbl>Your booking link</div><div class=url>{esc(url.split('://')[-1])}</div></div>"
-                f"<span class=grow></span><a class=sbtn href='/{esc(user['handle'])}' target=_blank>Open</a>"
+    def publink(prof):
+        url = f"{base_url()}/{prof['handle']}"
+        live = is_live(prof)
+        return (f"<div class=publink><div><div class=lbl>{esc(prof['name'])} &middot; booking link"
+                + ("" if live else " <span class=tagp>Not live yet</span>")
+                + f"</div><div class=url>{esc(url.split('://')[-1])}</div></div>"
+                f"<span class=grow></span><a class=sbtn href='/{esc(prof['handle'])}' target=_blank>Open</a>"
                 f"<button type=button class='sbtn go' data-copy='{esc(url)}'>Copy link</button></div>")
 
     # ------------------------------------------------------------ public pages: privacy/terms
@@ -724,12 +809,12 @@ def register(app, ctx):
         return card("Welcome", inner, script=script)
 
     @app.get("/app/handle-check")
-    def handle_check(request: Request, name: str = ""):
+    def handle_check(request: Request, name: str = "", page: str = ""):
         u = current_user(request)
         if not u:
             return JSONResponse({"ok": False, "reason": "Sign in first", "name": ""}, status_code=401)
         clean = store.clean_link_name(name)
-        why = handle_problem(clean, u) if clean else "Type a name"
+        why = handle_problem(clean, None if page else u) if clean else "Type a name"
         return {"name": clean, "ok": not why, "reason": why}
 
     @app.post("/app/welcome")
@@ -750,9 +835,9 @@ def register(app, ctx):
         return RedirectResponse("/app/calendars?notice=welcome", status_code=303)
 
     # ------------------------------------------------------------ portal: links
-    def user_pages_map(u):
-        return {p["slug"]: {"owner_email": u["email"], "lengths": [p["minutes"]], "label": p["title"]}
-                for p in store.list_pages(u["id"])}
+    def user_pages_map(u, cur):
+        return {p["slug"]: {"owner_email": cur["email"], "lengths": [p["minutes"]], "label": p["title"]}
+                for p in store.list_pages(u["id"], profile_id=cur["id"])}
 
     @app.get("/app", response_class=HTMLResponse)
     def app_home(request: Request, made: str = "", error: str = "", notice: str = ""):
@@ -760,9 +845,12 @@ def register(app, ctx):
         if redirect:
             return redirect
         zone = ZoneInfo(u["timezone"] or "Europe/London")
+        cur = current_profile(request, u)
+        mine = account_emails(u)
+        page_names = {p["id"]: p["name"] for p in profiles_of(u)}
         upcoming = []
-        for m in store.upcoming_for(u["email"]):
-            other = next((x["email"] for x in m["people"] if x["email"].lower() != u["email"]), "")
+        for m in store.upcoming_for(mine):
+            other = next((x["email"] for x in m["people"] if x["email"].lower() not in mine), "")
             start = datetime.fromisoformat(m["start_at"]).replace(tzinfo=timezone.utc).astimezone(zone)
             mins = int((datetime.fromisoformat(m["end_at"]) - datetime.fromisoformat(m["start_at"])).total_seconds() // 60)
             who = (m.get("initiator_name") or "").strip() if other else ""
@@ -780,11 +868,13 @@ def register(app, ctx):
                 if any(v not in ("yes", "dont_mind", "no") for v in gv):
                     bits.append(f"{sum(v not in ('yes', 'dont_mind', 'no') for v in gv)} no reply yet")
                 guests = "Guests: " + " · ".join(bits)
+            if len(page_names) > 1 and (m.get("profile_id") or "") in page_names:
+                guests = (guests + " · " if guests else "") + "Page: " + page_names[m.get("profile_id") or ""]
             upcoming.append({"id": m["id"], "who": who or other or "Someone", "title": m["title"], "guests": guests,
                              "when": f"{start:%a %d %b} · {start:%H:%M} · {mins} min",
                              "status": "Waiting to confirm" if m["status"] == "pending" else "On"})
         links = []
-        for l in store.list_links(u["id"]):
+        for l in [l for l in store.list_links(u["id"]) if (l.get("profile_id") or "") == cur["id"]]:
             if l["mode"] == "once":
                 state = "Used" if l["used_at"] else "Once only"
             elif l["mode"] == "days":
@@ -793,16 +883,16 @@ def register(app, ctx):
             else:
                 state = "Always on"
             links.append({**l, "state": state, "open": store.link_open(l)})
-        pages = {"me": {"owner_email": u["email"], "lengths": [30]}}
+        pages = {"me": {"owner_email": cur["email"], "lengths": [30]}}
         html_ = ui.portal_page(
             action="/app/links", base_url=base_url(), pages=pages, links=links, upcoming=upcoming,
             made=made, error=error[:200], notice={"defaults": "Saved. New links will start from these settings.",
                                                   "cancelled": "Cancelled. Everyone's been told and it's out of the calendars.",
                                                   "moved": "Done. They've been sent a link to pick a new time."}.get(notice, ""),
             manage_upcoming=True,
-            defaults=store.get_settings(f"u:{u['id']}:"), page_path=lambda sl: f"/{u['handle']}/{sl}",
-            standing_pages=user_pages_map(u), standing_title="Your meeting types",
-            heading=greeting(u, zone), nav=nav_html(u, "/app"), after_heading=publink(u), subtitle="")
+            defaults=store.get_settings(f"u:{u['id']}:"), page_path=lambda sl: f"/{cur['handle']}/{sl}",
+            standing_pages=user_pages_map(u, cur), standing_title="Your meeting types",
+            heading=greeting(u, zone), nav=nav_html(u, "/app", cur), after_heading=publink(cur), subtitle="")
         return HTMLResponse(html_)
 
     @app.post("/app/links")
@@ -826,7 +916,8 @@ def register(app, ctx):
         if len(store.list_links(u["id"])) >= 200:
             return RedirectResponse("/app?error=" + urllib.parse.quote("That's 200 links. Remove some first."), status_code=303)
         code = store.create_link(slug="me", minutes=minutes, title=title.strip()[:80] or f"{minutes} minute call",
-                                 mode=mode, days=days, note=note.strip()[:200], name=name, user_id=u["id"])
+                                 mode=mode, days=days, note=note.strip()[:200], name=name, user_id=u["id"],
+                                 profile_id=current_profile(request, u)["id"])
         return RedirectResponse(f"/app?made={code}", status_code=303)
 
     @app.get("/app/links/check")
@@ -864,9 +955,10 @@ def register(app, ctx):
         u, redirect = need_user(request)
         if redirect:
             return redirect
+        cur = current_profile(request, u)
         rows = []
-        for p in store.list_pages(u["id"]):
-            path = f"/{u['handle']}/{p['slug']}"
+        for p in store.list_pages(u["id"], profile_id=cur["id"]):
+            path = f"/{cur['handle']}/{p['slug']}"
             url = base_url() + path
             pv = int(p["cancel_emails"]) if p.get("cancel_emails") is not None else -1
             keen = int(p["keen_check"]) if p.get("keen_check") is not None else 1
@@ -906,14 +998,14 @@ def register(app, ctx):
                         "</div></div>")
         lens = "".join(f"<label><input type=radio name=minutes value={m}{' checked' if m == 30 else ''}><span>{m} min</span></label>"
                        for m in (15, 20, 30, 45, 60, 90))
-        inner = (publink(u)
-                 + "<div class=panel><h2>Your meeting types</h2><p class=note style='margin-top:0'>Each one has its own link "
-                   "and shows on your page. People pick one and book a time.</p>"
+        inner = (publink(cur)
+                 + f"<div class=panel><h2>Meeting types on {esc(cur['name'])}</h2><p class=note style='margin-top:0'>Each one has its own link "
+                   "and shows only on this page. People pick one and book a time.</p>"
                  + ("".join(rows) or "<p class=note>None yet.</p>") + "</div>"
                  "<form class=panel method=post action='/app/types' style='max-width:none'><h2>Add a meeting type</h2>"
                  "<div class=two><div><label class=t for=tt>Name</label><input id=tt name=title required maxlength=60 placeholder='Coffee chat'></div>"
                  "<div><label class=t for=sl>Link ending <span style='font-weight:400;color:var(--muted)'>(optional)</span></label>"
-                 f"<div class=lname><span>/{esc(u['handle'])}/</span><input id=sl name=slug maxlength=40 placeholder='coffee'></div></div></div>"
+                 f"<div class=lname><span>/{esc(cur['handle'])}/</span><input id=sl name=slug maxlength=40 placeholder='coffee'></div></div></div>"
                  f"<label class=t>Length</label><div class=chips>{lens}</div>"
                  "<label class=t>How it works</label><div class=chips>"
                  "<label><input type=radio name=keen_check value=1 checked><span>Only if keen</span></label>"
@@ -927,7 +1019,7 @@ def register(app, ctx):
                  ".optform select{height:38px;padding:0 10px;font-size:14px}.optform .sbtn{justify-self:start;margin-top:6px}"
                  ".keenonly{display:grid;gap:6px}.optform.normal .keenonly{opacity:.45;pointer-events:none}"
                  ".normalnote{display:none;margin:0}.optform.normal .normalnote{display:block}</style>")
-        return app_page(u, "/app/types", "Meeting types", inner, error=error)
+        return app_page(u, "/app/types", "Meeting types", inner, error=error, cur=cur)
 
     @app.post("/app/types")
     def app_types_add(request: Request, title: str = Form(...), slug: str = Form(""), minutes: int = Form(30),
@@ -935,18 +1027,19 @@ def register(app, ctx):
         u, redirect = need_user(request)
         if redirect:
             return redirect
+        cur = current_profile(request, u)
         slug = store.clean_link_name(slug or title)[:40]
         if not (5 <= minutes <= 240):
             return app_types(request, error="Pick a length.")
         if not store.LINK_NAME_RE.match(slug) or slug == "slot":
             return app_types(request, error="The link ending needs 3 to 40 letters, numbers or dashes.")
-        if store.get_page(u["id"], slug):
-            return app_types(request, error=f"You already have /{u['handle']}/{slug}.")
-        if len(store.list_pages(u["id"])) >= 20:
+        if store.get_page(u["id"], slug, profile_id=cur["id"]):
+            return app_types(request, error=f"You already have /{cur['handle']}/{slug}.")
+        if len(store.list_pages(u["id"], profile_id=cur["id"])) >= 20:
             return app_types(request, error="That's 20 meeting types. Remove one first.")
         store.add_page(u["id"], slug=slug, title=title.strip()[:60], minutes=minutes,
                        cancel_emails=cancel_emails if cancel_emails in (-1, 0, 1) else -1,
-                       keen_check=0 if keen_check == 0 else 1)
+                       keen_check=0 if keen_check == 0 else 1, profile_id=cur["id"])
         return RedirectResponse("/app/types", status_code=303)
 
     @app.post("/app/types/{pid}/options")
@@ -1038,7 +1131,7 @@ def register(app, ctx):
                      + connect_buttons() + ics_form()
                      + "<div class=callist style='margin-top:18px'>" + holiday_row(u, CAL_ICON) + "</div>"
                      + PRIVACY_NOTE + "</section></div>")
-            return app_page(u, "/app/calendars", "", f"{msg}{inner}", error="")
+            return app_page(u, "/app/calendars", "", f"{msg}{inner}", error="", cur=current_profile(request, u))
         rows = []
         for c in cals:
             kind = {"google": "Google Calendar", "microsoft": "Outlook"}.get(c["kind"], "Calendar link")
@@ -1066,7 +1159,7 @@ def register(app, ctx):
                  f"<div class='panel callist'>{''.join(rows)}{holiday_row(u, CAL_ICON)}</div>"
                  f"<div class=addrow>{adds}</div>{ics_form()}"
                  f"<a class=btn href='/{esc(u['handle'])}' target=_blank>See my booking page</a>{PRIVACY_NOTE}</div>")
-        return app_page(u, "/app/calendars", "", inner)
+        return app_page(u, "/app/calendars", "", inner, cur=current_profile(request, u))
 
     @app.post("/app/calendars/holidays")
     def app_holidays(request: Request, holidays: str = Form("auto")):
@@ -1084,7 +1177,8 @@ def register(app, ctx):
         if redirect:
             return redirect
         m = store.get_meeting(mid)
-        mine = m and any(p["email"].lower() == u["email"] for p in store.get_participants(mid))
+        mine = m and any(p["email"].lower() in account_emails(u) and p["role"] == "invitee"
+                         for p in store.get_participants(mid))
         if mine and ctx["cancel_meeting"](mid, by_host=True, move=move == "1"):
             _busy_cache.pop(u["id"], None)
             note = "moved" if move == "1" else "cancelled"
@@ -1133,7 +1227,8 @@ def register(app, ctx):
         days = "".join(f"<label><input type=checkbox name=workdays value={i}{' checked' if i in on else ''}><span>{d}</span></label>"
                        for i, d in enumerate(DAYS, 1))
         inner = ("<form class=panel method=post action='/app/settings' style='max-width:none'>"
-                 "<h2>Profile</h2><div class=two>"
+                 "<h2>Your first page</h2><p class=note style='margin-top:0'>Other pages are under "
+                 "<a href='/app/pages'>Pages</a>. Hours, calendars and reminders below apply to all your pages.</p><div class=two>"
                  f"<div><label class=t for=n>Your name</label><input id=n name=name required maxlength=80 value='{esc(u['name'])}'></div>"
                  f"<div><label class=t for=ln>Your link</label><div class=lname><span>{esc(base_url().split('://')[-1])}/</span>"
                  f"<input id=ln name=handle required maxlength=40 value='{esc(u['handle'])}' autocomplete=off></div>"
@@ -1162,7 +1257,7 @@ def register(app, ctx):
                    "&ldquo;event removed&rdquo; note. You can change this for each meeting type too.</p>"
                  "<button class=btn type=submit>Save</button></form>")
         script = "const CHECK='/app/handle-check';" + ui.NAME_JS.replace("'\u2713 /b/'+d.name+' is free'", "'\u2713 '+location.host+'/'+d.name+' is free'").replace("('/b/'+d.name+': ')", "(d.name+': ')")
-        return app_page(u, "/app/settings", "Hours & profile", inner, script=script,
+        return app_page(u, "/app/settings", "Hours & profile", inner, script=script, cur=current_profile(request, u),
                         notice="Saved." if notice == "saved" else "", error=error)
 
     @app.post("/app/settings")
@@ -1196,27 +1291,280 @@ def register(app, ctx):
             store.update_user(u["id"], daily_max=max(0, min(int(daily_max), 20)))
         return RedirectResponse("/app/settings?notice=saved", status_code=303)
 
+    # ------------------------------------------------------------ portal: several booking pages
+    EMAIL_OK = re.compile(r"^[^@\s<>\"',;]+@[^@\s<>\"',;]+\.[^@\s<>\"',;]{2,}$")
+
+    def send_page_confirm(u, prof, email):
+        token = store.make_profile_code(prof["id"], email)
+        link = f"{base_url()}/pages/confirm/{token}"
+        host = base_url().split("://")[-1]
+        who = (u["name"] or "Someone").strip()
+        text = (f"{who} wants to use {email} for the booking page {host}/{prof['handle']} "
+                f"({prof['name']}).\n\nConfirm it: {link}\n\nIf this wasn't you, ignore this email "
+                "and the page stays off. The link works for 24 hours.\n")
+        body_html = design.email_html(
+            heading="Confirm this email",
+            intro=(f"{esc(who)} wants to use <b>{esc(email)}</b> for the booking page "
+                   f"<b>{esc(host)}/{esc(prof['handle'])}</b> ({esc(prof['name'])}). Invites for meetings "
+                   "booked on it will come to this address."),
+            buttons=[("Confirm", link, "primary")],
+            note="If this wasn&rsquo;t you, ignore this email and the page stays off. The link works for 24 hours.")
+        try:
+            sender().send(email, f"Confirm {email} for {prof['name']}", text, body_html=body_html)
+        except Exception as e:  # noqa: BLE001
+            print(f"[email] page confirm failed: {e!r}"[:300], flush=True)
+
+    def own_profile(u, pid):
+        prof = store.get_profile(pid)
+        return prof if prof and prof["user_id"] == u["id"] and prof["active"] else None
+
+    @app.get("/app/use/{handle}")
+    def app_use(request: Request, handle: str, next: str = ""):
+        u, redirect = need_user(request)
+        if redirect:
+            return redirect
+        prof = None
+        for p in profiles_of(u):
+            if p["handle"] == handle.lower():
+                prof = p
+        back = next if re.fullmatch(r"/app(/[a-z]+)?", next or "") else ""
+        if not back:
+            ref = urllib.parse.urlparse(request.headers.get("referer", "")).path
+            back = ref if re.fullmatch(r"/app(/(types|calendars|settings|pages))?", ref or "") else "/app/types"
+        r = RedirectResponse(back, status_code=303)
+        if prof:
+            r.set_cookie(PAGE_COOKIE, prof["id"], max_age=365 * 86400, httponly=True,
+                         secure=is_https(request), samesite="lax")
+        return r
+
+    @app.get("/app/pages", response_class=HTMLResponse)
+    def app_pages(request: Request, notice: str = "", error: str = ""):
+        u, redirect = need_user(request)
+        if redirect:
+            return redirect
+        cur = current_profile(request, u)
+        rows = []
+        for p in profiles_of(u):
+            url = f"{base_url()}/{p['handle']}"
+            live = is_live(p)
+            n_types = len(store.list_pages(u["id"], profile_id=p["id"]))
+            acts = (f"<button type=button class=sbtn data-copy='{esc(url)}'>Copy link</button>"
+                    f"<a class=sbtn href='/app/use/{esc(p['handle'])}?next=/app/types'>Meeting types</a>")
+            extra = ""
+            if not p.get("first"):
+                if not live:
+                    acts += (f"<form method=post action='/app/pages/{esc(p['id'])}/resend' style='margin:0'>"
+                             "<button class=sbtn>Resend</button></form>")
+                extra = (f"<details class=opts><summary>Edit or remove</summary>"
+                         f"<form method=post action='/app/pages/{esc(p['id'])}/edit' class=optform>"
+                         f"<label for=pn{esc(p['id'])}>Name</label><input id=pn{esc(p['id'])} name=name maxlength=80 value='{esc(p['name'])}'>"
+                         f"<label for=pe{esc(p['id'])}>Invites go to</label><input id=pe{esc(p['id'])} name=email type=email maxlength=200 value='{esc(p['email'])}'>"
+                         "<p class=note style='margin:0'>A new email only takes over once it&rsquo;s confirmed.</p>"
+                         "<button class=sbtn>Save</button></form>"
+                         f"<form method=post action='/app/pages/{esc(p['id'])}/remove' style='margin-top:10px'>"
+                         "<button class=sbtn>Remove this page</button></form>"
+                         "<p class=note style='margin:4px 0 0'>Its link stops taking bookings. Meetings already booked carry on.</p></details>")
+            state = ("<span class='tagp on'>Live</span>" if live else "<span class='tagp wait'>Not live yet</span>")
+            rows.append(f"<div class=listrow><div><b>{esc(p['name'])}</b> {state}"
+                        f"<div class=sub>{esc(url.split('://')[-1])} · invites go to {esc(p['email'])}"
+                        f" · {n_types} meeting type{'' if n_types == 1 else 's'}</div>"
+                        + ("" if live else f"<div class=sub>We sent a confirm link to {esc(p['email'])}. "
+                                           "The page goes live when it&rsquo;s pressed.</div>")
+                        + f"{extra}</div><div class=acts style='display:flex;gap:6px;flex-wrap:wrap'>{acts}</div></div>")
+        inner = ("<div class=panel><p class=note style='margin-top:0'>Each page has its own link, name, "
+                 "invite email and meeting types, for example one per company. All your calendars count as busy on every "
+                 "page, so you can&rsquo;t be double-booked. People on one page never see your other pages.</p>"
+                 + "".join(rows) +
+                 (f"<a class=btn href='/app/pages/new' style='margin-top:14px;display:inline-block'>Add a page</a>"
+                  if len(profiles_of(u)) < store.MAX_PROFILES + 1 else
+                  "<p class=note>That&rsquo;s the most pages for one account.</p>")
+                 + "</div><style>.opts{margin-top:8px}.opts summary{cursor:pointer;font-size:13px;color:var(--muted)}"
+                 ".optform{display:grid;gap:6px;margin-top:10px;max-width:420px}.optform label{font-size:13px;font-weight:600;margin:4px 0 0}"
+                 ".optform .sbtn{justify-self:start;margin-top:6px}</style>")
+        msg = {"sent": "Sent. Press the link in that inbox to put the page live.",
+               "removed": "Removed. Its link no longer takes bookings.", "saved": "Saved.",
+               "check": "We sent a confirm link to the new email. The old one keeps working until it's pressed."}.get(notice, "")
+        return app_page(u, "/app/pages", "Your pages", inner, notice=msg, error=error, cur=cur)
+
+    def new_page_form(u, error="", name="", handle="", email=""):
+        host = base_url().split("://")[-1]
+        inner = ("<h1>Add a page</h1><p class=lede>A separate booking page, for example for a company. "
+                 "It uses your calendars and hours, and has its own link, name and meeting types.</p>"
+                 + (f"<div class=perr>{esc(error)}</div>" if error else "")
+                 + "<form method=post action='/app/pages/new' style='max-width:none'>"
+                 f"<label for=n>Page name</label><input id=n name=name required maxlength=80 value='{esc(name)}' placeholder='Harbour Labs'>"
+                 "<label for=ln>Link</label>"
+                 f"<div class=lname><span>{esc(host)}/</span><input id=ln name=handle required maxlength=40 value='{esc(handle)}' autocomplete=off></div>"
+                 "<div id=lnmsg class=lnmsg></div>"
+                 f"<label for=e>Invites go to</label><input id=e name=email type=email required maxlength=200 value='{esc(email)}' placeholder='you@company.com'>"
+                 "<p class=note>We&rsquo;ll email this address a link to confirm it. The page goes live once it&rsquo;s pressed.</p>"
+                 "<button class=btn type=submit style='width:100%'>Create page</button></form>"
+                 "<p class=note style='margin-top:14px'><a href='/app/pages'>Back to your pages</a></p>")
+        script = ("const CHECK='/app/handle-check?page=1';" + ui.NAME_JS
+                  .replace("'✓ /b/'+d.name+' is free'", "'✓ '+location.host+'/'+d.name+' is free'")
+                  .replace("('/b/'+d.name+': ')", "(d.name+': ')")
+                  .replace("CHECK+'?name='", "CHECK+'&name='"))
+        return card("Add a page", inner, script=script)
+
+    @app.get("/app/pages/new", response_class=HTMLResponse)
+    def app_pages_new(request: Request):
+        u, redirect = need_user(request)
+        if redirect:
+            return redirect
+        return new_page_form(u)
+
+    @app.post("/app/pages/new", response_class=HTMLResponse)
+    def app_pages_create(request: Request, name: str = Form(""), handle: str = Form(""), email: str = Form("")):
+        u, redirect = need_user(request)
+        if redirect:
+            return redirect
+        name, email = name.strip()[:80], email.strip().lower()[:200]
+        clean = store.clean_link_name(handle)
+        why = handle_problem(clean, None)
+        if not name:
+            return new_page_form(u, "Give the page a name.", name, handle, email)
+        if why:
+            msg = ("That link is taken" if why == "Already taken" else
+                   "You can't use that link" if why == "That one's reserved" else why)
+            return new_page_form(u, f"{clean or handle or 'That link'}: {msg}", name, handle, email)
+        if not EMAIL_OK.match(email):
+            return new_page_form(u, "Check the email address.", name, handle, email)
+        if len(store.list_profiles(u["id"])) >= store.MAX_PROFILES:
+            return new_page_form(u, "That's the most pages for one account.", name, handle, email)
+        if limited(request, "newpage", 20):
+            return new_page_form(u, "Too many new pages from here. Try again in an hour.", name, handle, email)
+        pid = store.add_profile(u["id"], handle=clean, name=name, email=email)
+        store.add_page(u["id"], slug="intro", title="Intro call", minutes=30, profile_id=pid)
+        store.add_page(u["id"], slug="quick", title="Quick chat", minutes=15, profile_id=pid)
+        prof = store.get_profile(pid)
+        if email == u["email"]:
+            # the address you signed in with is already proven
+            store.update_profile(u["id"], pid, email_confirmed_at=datetime.utcnow().isoformat())
+            r = RedirectResponse("/app/pages?notice=saved", status_code=303)
+        else:
+            send_page_confirm(u, prof, email)
+            inner = (f"<h1>Check {esc(email)}</h1><p class=lede>We sent a confirm link to <b>{esc(email)}</b>. "
+                     f"<b>{esc(base_url().split('://')[-1])}/{esc(clean)}</b> is <b>Not live yet</b>: "
+                     "it goes live once the link is pressed.</p>"
+                     "<p class=note>Nothing arrived? Check spam, or press Resend on your pages list.</p>"
+                     "<div style='margin-top:18px'><a class=btn href='/app/pages'>Go to your pages</a></div>")
+            r = card("Check your email", inner)
+        r.set_cookie(PAGE_COOKIE, pid, max_age=365 * 86400, httponly=True, secure=is_https(request), samesite="lax")
+        _busy_cache.pop(u["id"], None)
+        return r
+
+    @app.post("/app/pages/{pid}/resend")
+    def app_pages_resend(request: Request, pid: str):
+        u, redirect = need_user(request)
+        if redirect:
+            return redirect
+        prof = own_profile(u, pid)
+        if not prof:
+            return RedirectResponse("/app/pages", status_code=303)
+        since = (datetime.utcnow() - timedelta(hours=1)).isoformat()
+        if store.count_profile_codes_since(pid, since) >= 3:
+            return RedirectResponse("/app/pages?error=" + urllib.parse.quote(
+                "That's 3 emails this hour. Try again later."), status_code=303)
+        send_page_confirm(u, prof, prof["email"])
+        return RedirectResponse("/app/pages?notice=sent", status_code=303)
+
+    @app.post("/app/pages/{pid}/edit")
+    def app_pages_edit(request: Request, pid: str, name: str = Form(""), email: str = Form("")):
+        u, redirect = need_user(request)
+        if redirect:
+            return redirect
+        prof = own_profile(u, pid)
+        if not prof:
+            return RedirectResponse("/app/pages", status_code=303)
+        if name.strip():
+            store.update_profile(u["id"], pid, name=name.strip()[:80])
+        email = email.strip().lower()[:200]
+        if email and email != prof["email"]:
+            if not EMAIL_OK.match(email):
+                return RedirectResponse("/app/pages?error=Check+the+email+address.", status_code=303)
+            if email == u["email"]:
+                store.update_profile(u["id"], pid, email=email, email_confirmed_at=datetime.utcnow().isoformat())
+            else:
+                since = (datetime.utcnow() - timedelta(hours=1)).isoformat()
+                if store.count_profile_codes_since(pid, since) >= 3:
+                    return RedirectResponse("/app/pages?error=" + urllib.parse.quote(
+                        "That's 3 emails this hour. Try again later."), status_code=303)
+                if not is_live(prof):  # not live yet: just switch which address gets confirmed
+                    store.update_profile(u["id"], pid, email=email)
+                send_page_confirm(u, prof, email)
+                _busy_cache.pop(u["id"], None)
+                return RedirectResponse("/app/pages?notice=check", status_code=303)
+        _busy_cache.pop(u["id"], None)
+        return RedirectResponse("/app/pages?notice=saved", status_code=303)
+
+    @app.post("/app/pages/{pid}/remove")
+    def app_pages_remove(request: Request, pid: str):
+        u, redirect = need_user(request)
+        if redirect:
+            return redirect
+        if own_profile(u, pid):
+            store.remove_profile(u["id"], pid)
+        r = RedirectResponse("/app/pages?notice=removed", status_code=303)
+        if request.cookies.get(PAGE_COOKIE) == pid:
+            r.delete_cookie(PAGE_COOKIE)
+        return r
+
+    @app.get("/pages/confirm/{token}", response_class=HTMLResponse)
+    def page_confirm(token: str):
+        # never confirm on GET: mail scanners open links
+        row = store.peek_profile_code(token)
+        prof = store.get_profile(row["profile_id"]) if row else None
+        if not row or not prof or not prof["active"]:
+            return card("Link expired", "<h1>That link has expired</h1><p class=lede>Ask for a new one from "
+                        "the Pages screen (press Resend).</p>")
+        host = base_url().split("://")[-1]
+        inner = (f"<h1>Confirm this email</h1><p class=lede>Use <b>{esc(row['email'])}</b> for the booking page "
+                 f"<b>{esc(host)}/{esc(prof['handle'])}</b> ({esc(prof['name'])})? Invites for meetings booked on it "
+                 "will come here.</p>"
+                 f"<form method=post action='/pages/confirm/{esc(token)}' style='max-width:none'>"
+                 "<button class=btn type=submit style='width:100%'>Confirm</button></form>")
+        return card("Confirm this email", inner)
+
+    @app.post("/pages/confirm/{token}", response_class=HTMLResponse)
+    def page_confirm_finish(token: str):
+        prof = store.use_profile_code(token)
+        if not prof:
+            return card("Link expired", "<h1>That link has expired</h1><p class=lede>Ask for a new one from "
+                        "the Pages screen (press Resend).</p>")
+        _busy_cache.pop(prof["user_id"], None)
+        host = base_url().split("://")[-1]
+        return card("Page is live", f"<h1>{esc(host)}/{esc(prof['handle'])} is live</h1>"
+                    f"<p class=lede>Invites for meetings booked on it will go to <b>{esc(prof['email'])}</b>.</p>"
+                    f"<div style='margin-top:18px'><a class=btn href='/{esc(prof['handle'])}'>See the page</a></div>")
+
     # ------------------------------------------------------------ public booking for users
     def resolve_user(handle, slug):
-        u = store.get_user_by_handle(handle)
-        p = store.get_page(u["id"], slug) if u else None
+        u, prof = resolve_handle(handle)
+        if not u or not is_live(prof):
+            return None
+        p = store.get_page(u["id"], slug, profile_id=prof["id"])  # only this page's own types
         if not p:
             return None
-        booking, settings = booking_for(u, minutes=p["minutes"], title=p["title"], page=p)
-        return booking, settings, f"/{u['handle']}/{p['slug']}", None
+        booking, settings = booking_for(u, minutes=p["minutes"], title=p["title"], page=p, profile=prof)
+        return booking, settings, f"/{prof['handle']}/{p['slug']}", None
 
     def resolve_user_link(link):
         u = store.get_user(link["user_id"])
         if not u or not u["handle"]:
             return None
-        return booking_for(u, minutes=link["minutes"], title=link["title"])
+        prof = first_profile(u)
+        if link.get("profile_id"):
+            prof = store.get_profile(link["profile_id"])
+            if not prof or prof["user_id"] != u["id"] or not prof["active"] or not is_live(prof):
+                return None
+        return booking_for(u, minutes=link["minutes"], title=link["title"], profile=prof)
 
     ctx.update(resolve_user=resolve_user, resolve_user_link=resolve_user_link)
 
     @app.get("/{handle}", response_class=HTMLResponse)
     def profile(handle: str, embed: str = ""):
-        u = store.get_user_by_handle(handle.lower())
-        if not u or handle.lower() in RESERVED:
+        u, prof = resolve_handle(handle)
+        if not u:
             inner = ("<h1>We can&rsquo;t find that page</h1>"
                      "<p class=lede>The link may be mistyped, or the booking page has moved. "
                      "Check the link you were sent.</p>"
@@ -1224,10 +1572,15 @@ def register(app, ctx):
             return HTMLResponse(design.simple_page("Not found", inner), status_code=404)
         look = {"embed": embed == "1", "theme": ""}
         q = ui.look_query(look)
+        name = prof["name"] or prof["handle"]
+        if not is_live(prof):
+            inner = (f"<h1>{esc(name)}</h1><p class=lede>This page isn&rsquo;t taking bookings yet. "
+                     "Check back soon, or ask for another link.</p>")
+            return HTMLResponse(design.simple_page(f"Book {name}", inner))
         items = "".join(
-            f"<a class=typecard href='/{esc(u['handle'])}/{esc(p['slug'])}{('?' + q.lstrip('&')) if q else ''}'>"
-            f"<b>{esc(p['title'])}</b><span>{p['minutes']} min</span></a>" for p in store.list_pages(u["id"]))
-        name = u["name"] or u["handle"]
+            f"<a class=typecard href='/{esc(prof['handle'])}/{esc(p['slug'])}{('?' + q.lstrip('&')) if q else ''}'>"
+            f"<b>{esc(p['title'])}</b><span>{p['minutes']} min</span></a>"
+            for p in store.list_pages(u["id"], profile_id=prof["id"]))
         body = ("<style>.typecard{display:flex;justify-content:space-between;align-items:center;border:1px solid var(--line);"
                 "border-radius:14px;padding:18px 20px;text-decoration:none;margin-top:10px;background:#fff}"
                 ".typecard:hover{border-color:var(--ink)}.typecard span{color:var(--muted);font-size:14px}</style>"
@@ -1260,7 +1613,7 @@ def register(app, ctx):
             return ctx["closed_page"]()
         r = ctx["do_submit"]("user", (handle.lower(), slug.lower()), request, start, length, name, email,
                              title, where_type, where_text, embed, theme, guests=guests[:2000], move=move[:80])
-        u = store.get_user_by_handle(handle.lower())
+        u, _ = resolve_handle(handle)
         if u:
             _busy_cache.pop(u["id"], None)
         return r
