@@ -17,7 +17,7 @@ def check(cond, msg):
 d = Path(tempfile.mkdtemp())
 os.chdir(d)
 os.environ.pop("DATABASE_URL", None)
-os.environ.update({"CALMERGE_FEED_TOKEN": "tok-abc", "EMAIL_BACKEND": "", "LIMIT_BOOK_PER_IP_HOUR": "500"})
+os.environ.update({"CALMERGE_FEED_TOKEN": "tok-abc", "EMAIL_BACKEND": "", "LIMIT_BOOK_PER_IP_HOUR": "500", "LIMIT_BOOK_PER_LINK_DAY": "500"})
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import store  # noqa: E402
 store.DB_PATH = str(d / "test.db")
@@ -65,7 +65,9 @@ def token(m, email):
 # --- the group rule
 check(gate.evaluate_group(["no", None, None], 2) == gate.KEEP, "quorum 2 of 3: one no, still on")
 check(gate.evaluate_group(["no", "no", None], 2) == gate.CANCEL, "quorum 2 of 3: two noes, off")
-check(gate.evaluate_group(["dont_mind", "dont_mind", "no"], 2) == gate.CANCEL, "quorum: don't mind doesn't count as yes")
+check(gate.evaluate_group(["dont_mind", "dont_mind", "no"], 2) == gate.CANCEL, "quorum: still needs one real yes")
+check(gate.evaluate_group(["yes", "dont_mind"], 2) == gate.KEEP, "quorum: don't mind counts as coming")
+check(gate.evaluate_group(["no", "yes", "dont_mind"], 2) == gate.KEEP, "quorum 2: yes + don't mind is enough")
 check(gate.evaluate_group(["yes", None, "dont_mind"], 2) == gate.KEEP, "quorum: two yeses (silence counts) is enough")
 check(gate.evaluate_group(["no", None], 0) == gate.CANCEL, "no quorum: any no cancels (as before)")
 
@@ -114,14 +116,14 @@ check(r.status_code == 400, "a bad guest email is refused")
 host.post(f"/app/types/{intro['id']}/options", data={"keen_check": "1", "max_guests": "5", "quorum": "3",
                                                       "cancel_emails": "-1"})
 pages = {p["slug"]: p for p in store.list_pages(u["id"])}
-check("at least 3 say yes" in guest.get("/kim/intro").text, "booking page explains the group rule")
+check("at least 3 are still in" in guest.get("/kim/intro").text, "booking page explains the group rule")
 r, m = book("intro", "Bo", "bo@example.com", guests="cy@example.com\ndee@example.com, BO@example.com")
 emails = sorted(p["email"] for p in store.get_participants(m["id"]))
 check(emails == ["bo@example.com", "cy@example.com", "dee@example.com", "kim@example.com"],
       f"guests added, duplicates of the booker dropped: {emails}")
 check(len(emailer.OUTBOX) == 4 and all("still keen" in x["subject"] for x in emailer.OUTBOX),
       "all four get the 'still keen?' email")
-check("at least 3 of 4 say yes" in (emailer.OUTBOX[0]["body"]), "the email explains the group rule")
+check("at least 3 of 4 are still in" in (emailer.OUTBOX[0]["body"]), "the email explains the group rule")
 emailer.OUTBOX.clear()
 guest.post(f"/v/{token(m, 'cy@example.com')}", data={"choice": "no"})
 check(store.get_meeting(m["id"])["status"] == "held", "one no, 3 still saying yes: it's still on")
@@ -212,10 +214,16 @@ check(uu["nudges"] == "24,2" and int(uu["daily_max"]) == 0, "saving hours keeps 
 host.post(f"/app/types/{intro['id']}/options", data={"keen_check": "1", "max_guests": "5", "quorum": "0",
                                                       "cancel_emails": "1"})
 r, m = book("intro", "Hal", "hal@example.com")
-check("/reschedule" not in guest.get(f"/v/{token(m, 'hal@example.com')}").text, "no reschedule offer before answering")
+v = guest.get(f"/v/{token(m, 'hal@example.com')}").text
+check("Need another time?" in v and "Would another time" not in v,
+      "the booker always has a quiet 'need another time?' link, so a move gives nothing away")
+hal_mail = [x for x in emailer.OUTBOX if x["to"] == "hal@example.com"][0]
+kim_mail = [x for x in emailer.OUTBOX if x["to"] == "kim@example.com"][0]
+check("/reschedule" in hal_mail["body"] and "/reschedule" not in kim_mail["body"],
+      "the booker's invite email has the move link too; the host's doesn't")
 guest.post(f"/v/{token(m, 'hal@example.com')}", data={"choice": "dont_mind"})
 page = guest.get(f"/v/{token(m, 'hal@example.com')}?saved=dont_mind").text
-check("/reschedule" in page, "booker who says don't mind is offered a different time")
+check("Would another time suit you better?" in page, "booker who says don't mind is offered a different time")
 check("/reschedule" not in guest.get(f"/v/{token(m, 'kim@example.com')}?choice=dont_mind").text,
       "the host isn't offered it")
 hal_tok = token(m, 'hal@example.com')
@@ -240,5 +248,51 @@ check(not any("said" in x["body"].lower() or "don't mind" in x["subject"].lower(
       "nobody is told the booker said don't mind")
 r = guest.get(f"/kim/intro?move={token(m, 'kim@example.com')}")
 check("&move=" not in r.text, "only the booker can move it")
+
+# --- soundness: the group rule can't make a meeting impossible, and the host's no always ends it
+host.post(f"/app/types/{intro['id']}/options", data={"keen_check": "1", "max_guests": "5", "quorum": "4",
+                                                      "cancel_emails": "1"})
+r, m = book("intro", "Jo", "jo@example.com")
+check(int(m["quorum"]) == 0, "two people only: the classic rule, not 'at least 4'")
+guest.post(f"/v/{token(m, 'jo@example.com')}", data={"choice": "yes"})
+check(store.get_meeting(m["id"])["status"] == "held", "and a yes doesn't cancel it")
+r, m = book("intro", "Kai", "kai@example.com", guests="lu@example.com")
+check(int(m["quorum"]) == 3, "3 people with 'at least 4': capped at 3")
+guest.post(f"/v/{token(m, 'kai@example.com')}", data={"choice": "yes"})
+check(store.get_meeting(m["id"])["status"] == "held", "capped rule: still on after a yes")
+r, m = book("intro", "Mo", "mo@example.com", guests="nia@example.com, oz@example.com, pi@example.com")
+check(int(m["quorum"]) == 4, "5 people, at least 4")
+emailer.OUTBOX.clear()
+guest.post(f"/v/{token(m, 'kim@example.com')}", data={"choice": "no"})
+check(store.get_meeting(m["id"])["status"] == "cancelled" and len(emailer.OUTBOX) == 5,
+      "the host saying no cancels it for everyone")
+r, m = book("intro", "Ru", "ru@example.com", guests="sy@example.com, ty@example.com")
+guest.post(f"/v/{token(m, 'sy@example.com')}", data={"choice": "no"})
+check(int(m["quorum"]) == 4 and store.get_meeting(m["id"])["status"] == "cancelled",
+      "4 people, at least 4: one no means it can't happen, so it's off")
+r, m = book("intro", "Uma", "uma@example.com", guests="vi@example.com, wu@example.com, xo@example.com")
+guest.post(f"/v/{token(m, 'vi@example.com')}", data={"choice": "no"})
+mu = store.get_meeting(m["id"])
+vi = [p for p in store.get_participants(m["id"]) if p["email"] == "vi@example.com"][0]
+check(mu["status"] == "held" and int(vi["dropped"]) == 1, "5 people, at least 4: one guest's no just drops them, 4 can still say yes")
+
+r, m = book("intro", "Vic", "vic@example.com", guests="wen@example.com, xi@example.com, yu@example.com")
+guest.post(f"/v/{token(m, 'vic@example.com')}", data={"choice": "no"})
+check(store.get_meeting(m["id"])["status"] == "cancelled", "the booker saying no cancels it too; guests don't meet the host without them")
+r, m = book("intro", "Zed", "zed@example.com", guests="ab@example.com")
+guest.post(f"/v/{token(m, 'zed@example.com')}", data={"choice": "dont_mind"})
+check(store.get_meeting(m["id"])["status"] == "held", "3 people, all needed: a don't mind still counts as coming")
+host.post(f"/app/types/{intro['id']}/options", data={"keen_check": "1", "max_guests": "5", "quorum": "0",
+                                                      "cancel_emails": "1"})
+r, m = book("intro", "Cy", "cy@example.com", guests="di@example.com")
+emailer.OUTBOX.clear()
+guest.post(f"/v/{token(m, 'di@example.com')}", data={"choice": "no"})
+di = [p for p in store.get_participants(m["id"]) if p["email"] == "di@example.com"][0]
+check(store.get_meeting(m["id"])["status"] == "held" and int(di["dropped"]) == 1
+      and [x["to"] for x in emailer.OUTBOX] == ["di@example.com"],
+      "'you and the booker': a guest's no only takes the guest out, nobody else is told")
+guest.post(f"/v/{token(m, 'kim@example.com')}", data={"choice": "dont_mind"})
+guest.post(f"/v/{token(m, 'cy@example.com')}", data={"choice": "dont_mind"})
+check(store.get_meeting(m["id"])["status"] == "cancelled", "and if nobody left is actually keen, it's off")
 
 print("\nALL FEATURE CHECKS PASSED")

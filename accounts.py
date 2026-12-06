@@ -882,8 +882,8 @@ def register(app, ctx):
                        + sel("max_guests", [(0, "None")] + [(n, f"Up to {n}") for n in (1, 2, 3, 5, 10)], mg)
                        + "<div class=keenonly>"
                        + f"<label for=quorum{esc(p['id'])}>Goes ahead when</label>"
-                       + sel("quorum", [(0, "Everyone’s keen (any no cancels it)")]
-                             + [(n, f"At least {n} say yes") for n in range(2, 11)], qv)
+                       + sel("quorum", [(0, "You and the booker are keen")]
+                             + [(n, f"At least {n} keen") for n in range(2, 11)], qv)
                        + f"<label for=cancel_emails{esc(p['id'])}>Email everyone when it&rsquo;s off</label>"
                        + sel("cancel_emails", ce_opts, pv) + "</div>"
                        + "<p class='note normalnote'>Normal booking: these only apply to the keen check.</p>"

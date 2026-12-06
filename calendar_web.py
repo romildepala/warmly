@@ -119,8 +119,12 @@ def register(app, ctx: dict):
         if "cancel_emails" in params:
             kw["cancel_emails"] = 1 if cancel_emails else 0
         if "guests" in params:
+            # the "at least N say yes" rule only applies to groups (3+ people), and N can't be more
+            # than the people actually invited, or the meeting could never go ahead
+            people = 2 + len(guests)
+            quorum = min(int(booking.get("quorum", 0) or 0), people) if people > 2 else 0
             kw.update(guests=list(guests), keen_check=1 if booking.get("keen_check", True) else 0,
-                      quorum=int(booking.get("quorum", 0) or 0), book_path=booking.get("book_path", ""),
+                      quorum=quorum, book_path=booking.get("book_path", ""),
                       nudges=booking.get("nudges", "24,2"))
         mid = store.create_meeting(**kw)
         more = (f" and {len(guests)} other" + ("s" if len(guests) > 1 else "")) if guests else ""
@@ -133,7 +137,7 @@ def register(app, ctx: dict):
     def send_still_keen(mid, *, names, zone, moved_from=""):
         """Calendar invite + 'Still keen to meet?' to both people."""
         m = store.get_meeting(mid)
-        parts = store.get_participants(mid)
+        parts = [p for p in store.get_participants(mid) if not p.get("dropped")]
         emails = [p["email"] for p in parts]
         start = datetime.fromisoformat(m["start_at"])
         end = datetime.fromisoformat(m["end_at"])
@@ -148,6 +152,7 @@ def register(app, ctx: dict):
         for p in parts:
             other = names.get(p["email"], "them")
             base = f"{ctx['BASE_URL']}/v/{p['token']}"
+            move_ok = p["role"] == "initiator" and bool(m.get("book_path"))
             if not keen:
                 text = (f"{m['title']} with {other}\n{when} ({zone})\n{where}\n\n"
                         f"You're booked. Need to cancel? {base}?choice=no\n")
@@ -174,7 +179,7 @@ def register(app, ctx: dict):
                     f"  Don't mind  {base}?choice=dont_mind\n"
                     f"  No          {base}?choice=no\n\n"
                     f"Private: {other} never sees your answer, only whether it's on.\n"
-                    f"{rule}\n")
+                    f"{rule}\n" + (f"\nNeed another time? {base}/reschedule\n" if move_ok else ""))
             ics = ctx["build_ics"](method="REQUEST", uid=m["ics_uid"], sequence=m["sequence"],
                                    start=start, end=end, summary=f"{m['title']} ({other})",
                                    location=where, description=text,
@@ -191,7 +196,8 @@ def register(app, ctx: dict):
                              ("Don\u2019t mind", f"{base}?choice=dont_mind", "ghost"),
                              ("No", f"{base}?choice=no", "ghost")],
                     note=f"Your answer is private: {html.escape(other)} never sees it, only whether it&rsquo;s on. "
-                         + html.escape(rule),
+                         + html.escape(rule) + (f" <a href='{base}/reschedule' style='color:#6b6b66'>Need another time?</a>"
+                                                if move_ok else ""),
                     after="Calendar invite attached", preheader=f"{m['title']} with {other}, {when}")
             try:
                 sender.send(p["email"], (f"Moved: {m['title']} with {other}, still keen?" if moved_from else
@@ -494,7 +500,7 @@ def register(app, ctx: dict):
         q = int(booking.get("quorum", 0) or 0)
         if q:
             return (f"<b>Goes ahead if {q} are keen</b>After booking, everyone answers privately. "
-                    f"It happens if at least {q} say yes. Nobody sees who said what.")
+                    f"It happens if at least {q} are still in. Nobody sees who said what.")
         return None  # the standard two-person wording
 
     def show_form(kind, key, start, length, embed, theme, move=""):

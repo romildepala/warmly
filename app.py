@@ -624,6 +624,9 @@ def vote_page(token: str, choice: str = "", saved: str = ""):
     people = len([x for x in store.get_participants(m["id"]) if not int(_mget(x, "dropped", 0))])
     eyebrow = title + (f" &middot; {people} people" if people > 2 else "")
     resched = ""
+    if p["role"] == "initiator" and _mget(m, "book_path", "") and current != "dont_mind":
+        resched = (f"<p style='margin-top:14px;font-size:14px'><a href='/v/{token}/reschedule' "
+                   "style='color:var(--muted,#666)'>Need another time?</a></p>")
     if (current == "dont_mind" and p["role"] == "initiator" and _mget(m, "book_path", "")):
         resched = ("<div class=ds-resched><b>Would another time suit you better?</b>"
                    "<span>Move it to another free time. They just see the new time.</span>"
@@ -646,10 +649,12 @@ def group_rule_text(m):
     n = len([x for x in store.get_participants(m["id"]) if not int(_mget(x, "dropped", 0))])
     q = int(_mget(m, "quorum", 0))
     if q:
-        return (f"No reply counts as yes. Goes ahead if at least {q} of {n} say yes. "
+        return (f"No reply counts as yes. Goes ahead if at least {q} of {n} are still in. "
+                "A no from the host or the booker cancels it; a guest's no just takes them out. "
                 "Nobody sees who said what.")
     if n > 2:
-        return "No reply counts as yes. If anyone says no, it quietly cancels for everyone."
+        return ("No reply counts as yes. If the host or the booker says no, it quietly cancels for everyone. "
+                "A guest's no just takes them out.")
     return "No reply counts as yes. If either of you says no, it quietly cancels for both."
 
 
@@ -696,13 +701,19 @@ def apply_gate(mid):
                     return
         return
     quorum = int(_mget(m, "quorum", 0))
-    if gate.evaluate_group([p["vote"] for p in parts], quorum) == gate.CANCEL:
+    # The host and the booker are the meeting: a No from either ends it for everyone.
+    if any(p["vote"] == gate.NO and p["role"] != "guest" for p in parts):
         cancel_meeting(mid)
-    elif quorum:
-        for p in parts:  # still on: anyone who said No just steps out
-            if p["vote"] == gate.NO:
-                store.set_dropped(p["id"])
-                send_removed(mid, p)
+        return
+    # A guest's No only takes that guest out. Then the rule is checked on who's left.
+    leaving = [p for p in parts if p["role"] == "guest" and p["vote"] == gate.NO]
+    staying = [p["vote"] for p in parts if p not in leaving]
+    if gate.evaluate_group(staying, quorum) == gate.CANCEL:
+        cancel_meeting(mid)
+        return
+    for p in leaving:
+        store.set_dropped(p["id"])
+        send_removed(mid, p)
 
 
 def _invite_body(m, token):
