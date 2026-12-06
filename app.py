@@ -714,9 +714,16 @@ def send_cancel(mid):
         heading="This one\u2019s off", intro="You&rsquo;ve got the time back. It&rsquo;s been taken out of your calendar.",
         details=(m["title"], [when]),
         note="Nobody&rsquo;s to blame: you both get exactly this same email. Set up a new one any time.")
+    quiet = "cancel_emails" in m.keys() and not int(m["cancel_emails"])
+    if quiet:
+        # host chose "calendar only": no "This one's off" message, just the calendar update
+        # (calendars only remove an event when they're sent a CANCEL, so that part has to go out)
+        body = f"Calendar update: {m['title']} ({when}) has been removed from your calendar."
+        body_html = None
     for p in parts:
         try:
-            snd.send(p["email"], f"{m['title']} — cancelled", body, body_html=body_html, ics=ics, ics_method="CANCEL")
+            snd.send(p["email"], f"Removed: {m['title']}" if quiet else f"{m['title']} — cancelled",
+                     body, body_html=body_html, ics=ics, ics_method="CANCEL")
         except Exception as e:  # noqa: BLE001
             print(f"[email] cancel for meeting {mid} failed: {e!r}"[:300], flush=True)
 

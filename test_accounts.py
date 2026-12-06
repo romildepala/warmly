@@ -128,6 +128,47 @@ _tok = next(p["token"] for p in store.get_participants(_m["id"]) if p["email"] =
 check(pick_local.strftime("%-d %b, 10:00") in guest.get(f"/v/{_tok}").text,
       "New York host: vote page shows New York time, not UTC")
 
+# --- cancellation emails: on by default, a meeting type can switch them to "calendar only"
+emailer.OUTBOX.clear()
+guest.post(f"/v/{_tok}", data={"choice": "no"})
+_subj = [x["subject"] for x in emailer.OUTBOX]
+check(_subj and all(s.endswith("— cancelled") for s in _subj) and len(_subj) == 2,
+      f"by default a No emails both people 'cancelled': {_subj}")
+check("This one" in (emailer.OUTBOX[-1].get("html") or emailer.OUTBOX[-1].get("body_html") or "This one"),
+      "default cancel email is the designed one")
+_sam = store.get_user_by_handle("sam-taylor")
+check("When a meeting is called off" in c.get("/app/settings").text, "Hours page has the cancellation choice")
+_intro = next(p for p in store.list_pages(_sam["id"]) if p["slug"] == "intro")
+check("If it&rsquo;s called off" in c.get("/app/types").text, "meeting types show the cancellation choice")
+c.post(f"/app/types/{_intro['id']}/cancel-emails", data={"cancel_emails": "0"})
+check(int(next(p for p in store.list_pages(_sam["id"]) if p["slug"] == "intro")["cancel_emails"]) == 0,
+      "meeting type switched to calendar only")
+pick2 = next(x for x, h in zip(ny_starts, ny_local) if h.strftime("%H:%M") == "14:00")
+guest.post("/sam-taylor/intro", data={"start": pick2, "length": "30", "name": "Di", "email": "di@example.com",
+                                      "where_type": "video"})
+_m2 = next(m for m in store.held_meetings() if "di@example.com" in [p["email"] for p in store.get_participants(m["id"])])
+check(int(_m2["cancel_emails"]) == 0, "booking remembers 'calendar only'")
+emailer.OUTBOX.clear()
+_tok2 = next(p["token"] for p in store.get_participants(_m2["id"]) if p["email"] == "di@example.com")
+guest.post(f"/v/{_tok2}", data={"choice": "no"})
+_subj = [x["subject"] for x in emailer.OUTBOX]
+check(len(_subj) == 2 and all(s.startswith("Removed:") for s in _subj)
+      and not any("This one" in (x.get("body") or "") for x in emailer.OUTBOX),
+      f"calendar-only: both just get the calendar removal, no 'This one's off' email: {_subj}")
+check(store.get_meeting(_m2["id"])["status"] == "cancelled", "calendar-only meeting is still cancelled")
+c.post(f"/app/types/{_intro['id']}/cancel-emails", data={"cancel_emails": "-1"})
+c.post("/app/settings", data={"name": "Sam Taylor", "handle": "sam-taylor", "start": "09:00", "end": "17:00",
+                              "timezone": "America/New_York", "workdays": ["1", "2", "3", "4", "5"],
+                              "min_notice_hours": "12", "buffer_min": "15", "days_ahead": "21", "cancel_emails": "0"})
+_sam = store.get_user_by_handle("sam-taylor")
+check(int(_sam["cancel_emails"]) == 0 and accounts.cancel_emails_on(_sam) is False,
+      "host default 'calendar only' applies to types set to 'same as my default'")
+c.post("/app/settings", data={"name": "Sam Taylor", "handle": "sam-taylor", "start": "09:00", "end": "17:00",
+                              "timezone": "America/New_York", "workdays": ["1", "2", "3", "4", "5"],
+                              "min_notice_hours": "12", "buffer_min": "15", "days_ahead": "21"})
+check(int(store.get_user_by_handle("sam-taylor")["cancel_emails"]) == 0, "saving hours without the choice keeps it")
+store.update_user(_sam["id"], cancel_emails=1)
+
 # --- the hi@ sender (with fallback) must still accept the designed email
 import inspect as _inspect
 check("body_html" in _inspect.signature(webapp._FallbackSender.send).parameters,

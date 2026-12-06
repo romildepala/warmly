@@ -204,7 +204,25 @@ def user_busy(user, fresh=False):
     return blocks
 
 
-def booking_for(user, *, minutes, title):
+def cancel_emails_on(user, page=None):
+    """Does this booking send the "This one's off" email? A meeting type can override the host's default."""
+    v = int(page["cancel_emails"]) if page is not None and "cancel_emails" in page.keys() else -1
+    if v in (0, 1):
+        return bool(v)
+    return bool(int(user["cancel_emails"])) if "cancel_emails" in user.keys() else True
+
+
+CANCEL_LABELS = {1: "Email you both", 0: "Just take it out of your calendars"}
+
+
+def cancel_choice_chips(current, *, with_default=False, name="cancel_emails"):
+    opts = ([(-1, "Same as my default")] if with_default else []) + list(CANCEL_LABELS.items())
+    return "<div class=chips>" + "".join(
+        f"<label><input type=radio name={name} value={v}{' checked' if v == current else ''}><span>{esc(t)}</span></label>"
+        for v, t in opts) + "</div>"
+
+
+def booking_for(user, *, minutes, title, page=None):
     """The settings calcore.bookable_slots needs, for one user."""
     workdays = [int(x) for x in (user["workdays"] or "1,2,3,4,5").split(",") if x.strip().isdigit()]
     return {
@@ -214,6 +232,7 @@ def booking_for(user, *, minutes, title):
         "buffer_min": int(user["buffer_min"]), "days_ahead": int(user["days_ahead"]),
         "slot_step_min": 15 if int(minutes) < 30 else 30,
         "_busy": lambda: user_busy(user),
+        "cancel_emails": cancel_emails_on(user, page),
     }, {"timezone": user["timezone"] or "Europe/London"}
 
 
@@ -694,8 +713,17 @@ def register(app, ctx):
         for p in store.list_pages(u["id"]):
             path = f"/{u['handle']}/{p['slug']}"
             url = base_url() + path
+            pv = int(p["cancel_emails"]) if "cancel_emails" in p.keys() else -1
+            on = cancel_emails_on(u, p)
+            ce_opts = "".join(f"<option value={v}{' selected' if v == pv else ''}>{esc(t)}</option>" for v, t in
+                              [(-1, f"Same as my default ({'email' if cancel_emails_on(u) else 'calendar only'})"),
+                               (1, "Email you both"), (0, "Calendar only, no email")])
+            ce_form = (f"<form method=post action='/app/types/{esc(p['id'])}/cancel-emails' class=ceform>"
+                       f"<label class=sub for=ce{esc(p['id'])}>If it&rsquo;s called off:</label> "
+                       f"<select id=ce{esc(p['id'])} name=cancel_emails>{ce_opts}</select> "
+                       "<button class=sbtn>Save</button></form>")
             rows.append(f"<div class=listrow><div><b>{esc(p['title'])}</b> · {p['minutes']} min"
-                        f"<div class=sub>{esc(path)}</div></div><div class=acts style='display:flex;gap:6px'>"
+                        f"<div class=sub>{esc(path)}</div>{ce_form}</div><div class=acts style='display:flex;gap:6px'>"
                         f"<button type=button class=sbtn data-copy='{esc(url)}'>Copy link</button>"
                         f"<button type=button class=sbtn data-copy='{esc(ui.embed_code(base_url(), path))}'>Website code</button>"
                         f"<form method=post action='/app/types/{esc(p['id'])}/off' style='margin:0'><button class=sbtn>Remove</button></form>"
@@ -711,11 +739,15 @@ def register(app, ctx):
                  "<div><label class=t for=sl>Link ending <span style='font-weight:400;color:var(--muted)'>(optional)</span></label>"
                  f"<div class=lname><span>/{esc(u['handle'])}/</span><input id=sl name=slug maxlength=40 placeholder='coffee'></div></div></div>"
                  f"<label class=t>Length</label><div class=chips>{lens}</div>"
-                 "<button class=btn type=submit>Add</button></form>")
+                 "<label class=t>If it&rsquo;s called off</label>" + cancel_choice_chips(-1, with_default=True)
+                 + "<button class=btn type=submit>Add</button></form>"
+                 "<style>.ceform{display:flex;align-items:center;gap:6px;margin-top:8px;flex-wrap:wrap}"
+                 ".ceform select{width:auto;height:34px;padding:0 8px;font-size:13px}.ceform .sub{margin:0}</style>")
         return app_page(u, "/app/types", "Meeting types", inner, error=error)
 
     @app.post("/app/types")
-    def app_types_add(request: Request, title: str = Form(...), slug: str = Form(""), minutes: int = Form(30)):
+    def app_types_add(request: Request, title: str = Form(...), slug: str = Form(""), minutes: int = Form(30),
+                      cancel_emails: int = Form(-1)):
         u, redirect = need_user(request)
         if redirect:
             return redirect
@@ -728,7 +760,17 @@ def register(app, ctx):
             return app_types(request, error=f"You already have /{u['handle']}/{slug}.")
         if len(store.list_pages(u["id"])) >= 20:
             return app_types(request, error="That's 20 meeting types. Remove one first.")
-        store.add_page(u["id"], slug=slug, title=title.strip()[:60], minutes=minutes)
+        store.add_page(u["id"], slug=slug, title=title.strip()[:60], minutes=minutes,
+                       cancel_emails=cancel_emails if cancel_emails in (-1, 0, 1) else -1)
+        return RedirectResponse("/app/types", status_code=303)
+
+    @app.post("/app/types/{pid}/cancel-emails")
+    def app_types_cancel_emails(request: Request, pid: str, cancel_emails: int = Form(-1)):
+        u, redirect = need_user(request)
+        if redirect:
+            return redirect
+        if cancel_emails in (-1, 0, 1):
+            store.set_page_cancel_emails(u["id"], pid, cancel_emails)
         return RedirectResponse("/app/types", status_code=303)
 
     @app.post("/app/types/{pid}/off")
@@ -885,6 +927,10 @@ def register(app, ctx):
                  f"<div><label class=t for=mn>Minimum notice (hours)</label><input id=mn name=min_notice_hours type=number min=0 max=336 value={int(u['min_notice_hours'])}></div>"
                  f"<div><label class=t for=bf>Gap between meetings (minutes)</label><input id=bf name=buffer_min type=number min=0 max=120 value={int(u['buffer_min'])}></div></div>"
                  f"<label class=t for=da>How far ahead people can book (days)</label><input id=da name=days_ahead type=number min=1 max=90 value={int(u['days_ahead'])}>"
+                 "<h2 style='margin-top:28px'>When a meeting is called off</h2>"
+                 + cancel_choice_chips(int(u["cancel_emails"]) if "cancel_emails" in u.keys() else 1)
+                 + "<p class=note>Either way, it comes out of both calendars. Calendar apps may still show a small "
+                   "&ldquo;event removed&rdquo; note. You can change this for each meeting type too.</p>"
                  "<button class=btn type=submit>Save</button></form>")
         script = "const CHECK='/app/handle-check';" + ui.NAME_JS.replace("'\u2713 /b/'+d.name+' is free'", "'\u2713 '+location.host+'/'+d.name+' is free'").replace("('/b/'+d.name+': ')", "(d.name+': ')")
         return app_page(u, "/app/settings", "Hours & profile", inner, script=script,
@@ -895,7 +941,7 @@ def register(app, ctx):
                           start: str = Form("09:00"), end: str = Form("17:00"),
                           timezone_: str = Form("Europe/London", alias="timezone"),
                           workdays: list[str] = Form([]), min_notice_hours: int = Form(12),
-                          buffer_min: int = Form(15), days_ahead: int = Form(21)):
+                          buffer_min: int = Form(15), days_ahead: int = Form(21), cancel_emails: str = Form("")):
         u, redirect = need_user(request)
         if redirect:
             return redirect
@@ -912,6 +958,8 @@ def register(app, ctx):
                           timezone=timezone_ if valid_zone(timezone_) else u["timezone"],
                           workdays=",".join(map(str, days)), min_notice_hours=max(0, min(min_notice_hours, 336)),
                           buffer_min=max(0, min(buffer_min, 120)), days_ahead=max(1, min(days_ahead, 90)))
+        if cancel_emails in ("0", "1"):
+            store.update_user(u["id"], cancel_emails=int(cancel_emails))
         return RedirectResponse("/app/settings?notice=saved", status_code=303)
 
     # ------------------------------------------------------------ public booking for users
@@ -920,7 +968,7 @@ def register(app, ctx):
         p = store.get_page(u["id"], slug) if u else None
         if not p:
             return None
-        booking, settings = booking_for(u, minutes=p["minutes"], title=p["title"])
+        booking, settings = booking_for(u, minutes=p["minutes"], title=p["title"], page=p)
         return booking, settings, f"/{u['handle']}/{p['slug']}", None
 
     def resolve_user_link(link):

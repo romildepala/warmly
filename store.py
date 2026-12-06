@@ -163,6 +163,10 @@ MIGRATIONS = [
     ("booking_links", "user_id", "TEXT"),
     # host time zone for booked meetings (start_at is stored as UTC); blank = show as stored
     ("meetings", "tz", "TEXT NOT NULL DEFAULT ''"),
+    # cancellation emails: 1 = send the "This one's off" email, 0 = only quietly take it out of calendars
+    ("users", "cancel_emails", "INTEGER NOT NULL DEFAULT 1"),
+    ("user_pages", "cancel_emails", "INTEGER NOT NULL DEFAULT -1"),  # -1 = use the host's default
+    ("meetings", "cancel_emails", "INTEGER NOT NULL DEFAULT 1"),
 ]
 
 
@@ -191,16 +195,17 @@ def reset_db():
 
 def create_meeting(*, title, start_at, end_at, where_type, location, meet_url,
                    maps_link, ics_uid, initiator_email, initiator_vote, invitee_email,
-                   initiator_name="", notes="", tz=""):
+                   initiator_name="", notes="", tz="", cancel_emails=1):
     mid = uuid.uuid4().hex
     now = datetime.utcnow().isoformat()
     with _conn() as c:
         c.execute(
             """INSERT INTO meetings (id, ics_uid, sequence, title, start_at, end_at,
-               where_type, location, meet_url, maps_link, initiator_name, notes, tz, status, created_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'held', ?)""",
+               where_type, location, meet_url, maps_link, initiator_name, notes, tz, cancel_emails,
+               status, created_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'held', ?)""",
             (mid, ics_uid, 0, title, start_at, end_at, where_type, location,
-             meet_url, maps_link, initiator_name, notes, tz or "", now),
+             meet_url, maps_link, initiator_name, notes, tz or "", 1 if cancel_emails else 0, now),
         )
         for email, role, vote in (
             (initiator_email, "initiator", initiator_vote),
@@ -424,7 +429,7 @@ def get_or_create_user(email, name=""):
 
 
 USER_FIELDS = {"name", "handle", "timezone", "hours", "workdays", "min_notice_hours",
-               "buffer_min", "days_ahead"}
+               "buffer_min", "days_ahead", "cancel_emails"}
 
 
 def update_user(uid, **fields):
@@ -529,12 +534,17 @@ def set_calendar_error(cid, err):
         c.execute("UPDATE user_calendars SET last_error=? WHERE id=?", ((err or "")[:300], cid))
 
 
-def add_page(uid, *, slug, title, minutes):
+def add_page(uid, *, slug, title, minutes, cancel_emails=-1):
     pid = uuid.uuid4().hex
     with _conn() as c:
-        c.execute("""INSERT INTO user_pages (id, user_id, slug, title, minutes, active, created_at)
-                     VALUES (?,?,?,?,?,1,?)""", (pid, uid, slug, title, int(minutes), _now()))
+        c.execute("""INSERT INTO user_pages (id, user_id, slug, title, minutes, active, cancel_emails, created_at)
+                     VALUES (?,?,?,?,?,1,?,?)""", (pid, uid, slug, title, int(minutes), int(cancel_emails), _now()))
     return pid
+
+
+def set_page_cancel_emails(uid, pid, value):
+    with _conn() as c:
+        c.execute("UPDATE user_pages SET cancel_emails=? WHERE id=? AND user_id=?", (int(value), pid, uid))
 
 
 def list_pages(uid, active_only=True):

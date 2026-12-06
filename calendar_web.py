@@ -94,7 +94,7 @@ def register(app, ctx: dict):
         return s.for_meeting(m) if hasattr(s, "for_meeting") else s
 
     def create_booking(*, booker_name, booker_email, owner_email, owner_name, title,
-                       start_utc, minutes, where_type, where_text, zone):
+                       start_utc, minutes, where_type, where_text, zone, cancel_emails=True):
         location, meet_url, maps_link = ctx["resolve_where"](where_type, where_text.strip())
         end_utc = start_utc + timedelta(minutes=minutes)
         kw = dict(title=title, start_at=start_utc.replace(tzinfo=None).isoformat(),
@@ -110,6 +110,8 @@ def register(app, ctx: dict):
             kw["notes"] = ""
         if "tz" in params:
             kw["tz"] = str(zone)
+        if "cancel_emails" in params:
+            kw["cancel_emails"] = 1 if cancel_emails else 0
         mid = store.create_meeting(**kw)
         send_still_keen(mid, names={booker_email: owner_name, owner_email: booker_name}, zone=zone)
         return mid
@@ -462,7 +464,8 @@ def register(app, ctx: dict):
         mid = create_booking(booker_name=name.strip(), booker_email=email.strip(),
                              owner_email=booking["owner_email"], owner_name=owner,
                              title=title, start_utc=t, minutes=length,
-                             where_type=where_type, where_text=where_text, zone=zone)
+                             where_type=where_type, where_text=where_text, zone=zone,
+                             cancel_emails=booking.get("cancel_emails", True))
         m = store.get_meeting(mid)
         local = t.astimezone(zone)
         when = f"{local:%a %d %b %Y}, {local:%H:%M} to {local + timedelta(minutes=length):%H:%M}"
