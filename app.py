@@ -526,11 +526,11 @@ def _vote_page(title, inner, under="No reply counts as yes. If either of you say
 
 def _not_found_page(what="link"):
     inner = (f"<div class='ds-mark grey'>{design.LOCK}</div>"
-             f"<h1>This {what} has expired</h1>"
-             "<p class=lede>It may have been used already, or the meeting has started. "
+             "<h1>We can&rsquo;t find that meeting</h1>"
+             "<p class=lede>The link may be mistyped, or the meeting may already have started. "
              "If you need a new one, ask whoever sent it.</p>"
              "<div style='margin-top:28px'><a class='ds-btn ghost' href='/'>Go to the home page</a></div>")
-    return HTMLResponse(design.simple_page("Link expired", inner), status_code=404)
+    return HTMLResponse(design.simple_page("Not found", inner), status_code=404)
 
 
 def _local(m, key="start_at"):
@@ -556,6 +556,8 @@ def vote_page(token: str, choice: str = "", saved: str = ""):
     current = saved if saved in gate.VALID else (choice if choice in gate.VALID else (p["vote"] or ""))
     _labels = {"yes": "Yes", "dont_mind": "Don’t mind", "no": "No"}
     when = _local(m).strftime("%a %-d %b, %H:%M")
+    if m.get("tz"):
+        when += f" ({m['tz'].split('/')[-1].replace('_', ' ')} time)"
     where = ""
     if m["meet_url"]:
         where = "Video call"

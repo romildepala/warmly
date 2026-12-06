@@ -772,8 +772,10 @@ def register(app, ctx):
             sub = esc(c["label"] or "") if c["kind"] != "ics" or not c["label"] else esc(c["label"])
             err = f"<div class=err>{esc(c['last_error'][:120])}</div>" if c["last_error"] else ""
             rows.append(f"<div class=calrow><span class='ic {ic}'>{icon}</span>"
-                        f"<div class=tx><b>{esc(kind)}</b><span>{sub}</span>{err}</div>{status}"
-                        f"<form method=post action='/app/calendars/{esc(c['id'])}/off' style='margin:0'>"
+                        + (f"<div class=tx><b>{esc(c['label'])}</b><span>{esc(kind)}</span>{err}</div>{status}"
+                           if c["kind"] == "ics" and c["label"] else
+                           f"<div class=tx><b>{esc(kind)}</b><span>{sub}</span>{err}</div>{status}")
+                        + f"<form method=post action='/app/calendars/{esc(c['id'])}/off' style='margin:0'>"
                         "<button class=sbtn>Remove</button></form></div>")
         adds = ""
         if google_ready():

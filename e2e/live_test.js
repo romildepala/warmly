@@ -2,7 +2,7 @@
 //
 // Stages (run in order; the sign-in and vote links come from the real emails):
 //   node e2e/live_test.js signup  <outdir> <host-email>
-//   node e2e/live_test.js host    <outdir> <sign-in-link> <calendar-ics-url>
+//   node e2e/live_test.js host    <outdir> <sign-in-link> <calendar-ics-url>   (HOST_TZ=America/New_York to test another zone)
 //   node e2e/live_test.js book    <outdir> <guest-email>
 //   node e2e/live_test.js vote    <outdir> <vote-link> <yes|dont_mind|no> <tag>
 //   node e2e/live_test.js email   <outdir> <html-file> <tag>      (screenshot a saved email)
@@ -76,6 +76,8 @@ const noError = page => ['no server error', async () => !(await page.content()).
       meta.handle = handle; saveMeta();
       await page.fill('input[name=name]', 'Test Host');
       await page.fill('input[name=handle]', handle);
+      if (process.env.HOST_TZ) await page.selectOption('select[name=timezone]', process.env.HOST_TZ);
+      meta.host_tz = process.env.HOST_TZ || ''; saveMeta();
       await page.waitForTimeout(800);
       await shot(page, 'welcome-filled', [['link check says free', has(page, 'is free')],
                                           ['shows real address, not /b/', async () => !(await page.content()).includes('/b/' + handle)]]);
@@ -110,11 +112,14 @@ const noError = page => ['no server error', async () => !(await page.content()).
       await page.waitForLoadState('networkidle');
       await shot(page, 'booking-calendar', [['has open days', () => page.locator('button.day.open').count()], noError(page)]);
       await page.locator('button.day.open').first().click();
+      const picked = (await page.locator('.slot button').first().innerText()).trim();
       await page.locator('.slot button').first().click();
       await shot(page, 'slot-picked', [['Next button shows', () => page.locator('.slot a').first().isVisible()]]);
       await page.locator('.slot a').first().click();
       await page.waitForLoadState('networkidle');
-      await shot(page, 'booking-form', [['form shows', () => page.locator('input[name=email]').count()], noError(page)]);
+      await shot(page, 'booking-form', [['form shows', () => page.locator('input[name=email]').count()],
+                                        ['details show the time picked (' + picked + ')', has(page, picked + ' to')], noError(page)]);
+      meta.picked = picked; saveMeta();
       await page.fill('input[name=name]', 'Test Guest');
       await page.fill('input[name=email]', guest);
       await page.click('#go');
@@ -126,7 +131,9 @@ const noError = page => ['no server error', async () => !(await page.content()).
       const [link, choice, tag] = args;
       const label = { yes: 'Yes', dont_mind: 'Don’t mind', no: 'No' }[choice];
       await page.goto(link.split('?')[0]);
-      await shot(page, `vote-${tag}`, [['asks still keen', has(page, 'Still keen to meet?')], noError(page)]);
+      await shot(page, `vote-${tag}`, [['asks still keen', has(page, 'Still keen to meet?')],
+                                       ['shows the booked time' + (meta.picked ? ' (' + meta.picked + ')' : ''),
+                                        meta.picked ? has(page, meta.picked) : async () => true], noError(page)]);
       await page.locator(`form button:has-text("${label}")`).first().click();
       await page.waitForLoadState('networkidle');
       const after = choice === 'no' ? [['shows off', has(page, 'This one')]] : [['saved banner', has(page, 'ds-banner')]];

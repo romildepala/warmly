@@ -129,6 +129,8 @@ input:focus,select:focus{outline:2px solid var(--accent);outline-offset:-1px;bor
  .pickwrap{flex-direction:column}
  .cal{max-width:none}
  .times{flex:none;max-height:none;border-left:0;padding:0}
+ .times{display:grid;grid-template-columns:1fr 1fr;column-gap:8px;align-content:start}
+ .times h3,.times .slot.sel,.times>p{grid-column:1/-1}
  .day{height:42px}
  .shell{padding:16px 12px}
  .agenda .card{padding:22px 18px}
