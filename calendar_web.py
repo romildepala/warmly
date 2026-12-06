@@ -178,7 +178,7 @@ def register(app, ctx: dict):
                     f"  Yes         {base}?choice=yes\n"
                     f"  Don't mind  {base}?choice=dont_mind\n"
                     f"  No          {base}?choice=no\n\n"
-                    f"Private: {other} never sees your answer, only whether it's on.\n"
+                    f"Private: {other} never {'see' if ' and ' in other else 'sees'} your answer, only whether it's on.\n"
                     f"{rule}\n" + (f"\nNeed another time? {base}/reschedule\n" if move_ok else ""))
             ics = ctx["build_ics"](method="REQUEST", uid=m["ics_uid"], sequence=m["sequence"],
                                    start=start, end=end, summary=f"{m['title']} ({other})",
@@ -195,7 +195,7 @@ def register(app, ctx: dict):
                     buttons=[("Yes", f"{base}?choice=yes", "primary"),
                              ("Don\u2019t mind", f"{base}?choice=dont_mind", "ghost"),
                              ("No", f"{base}?choice=no", "ghost")],
-                    note=f"Your answer is private: {html.escape(other)} never sees it, only whether it&rsquo;s on. "
+                    note=f"Your answer is private: {html.escape(other)} never {'see' if ' and ' in other else 'sees'} it, only whether it&rsquo;s on. "
                          + html.escape(rule) + (f" <a href='{base}/reschedule' style='color:#6b6b66'>Need another time?</a>"
                                                 if move_ok else ""),
                     after="Calendar invite attached", preheader=f"{m['title']} with {other}, {when}")
