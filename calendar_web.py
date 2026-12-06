@@ -89,6 +89,10 @@ def register(app, ctx: dict):
         return HTMLResponse(ui.message_page("Booking", "This booking link isn't open",
                                             "Check the link you were sent."), status_code=404)
 
+    def _sender_for(m):
+        s = ctx["SENDER"]
+        return s.for_meeting(m) if hasattr(s, "for_meeting") else s
+
     def create_booking(*, booker_name, booker_email, owner_email, owner_name, title,
                        start_utc, minutes, where_type, where_text, zone):
         location, meet_url, maps_link = ctx["resolve_where"](where_type, where_text.strip())
@@ -117,7 +121,9 @@ def register(app, ctx: dict):
         end = datetime.fromisoformat(m["end_at"])
         when = start.replace(tzinfo=timezone.utc).astimezone(zone).strftime("%a %d %b, %H:%M")
         where = m["meet_url"] or m["location"] or ""
-        sender = ctx["SENDER"]
+        sender = _sender_for(m)
+        organizer = (ctx["SENDER"].organizer_for(m) if hasattr(ctx["SENDER"], "organizer_for")
+                     else ctx["ORGANIZER_EMAIL"])
         can_html = "body_html" in inspect.signature(sender.send).parameters
         for p in parts:
             other = names.get(p["email"], "them")
@@ -132,7 +138,7 @@ def register(app, ctx: dict):
             ics = ctx["build_ics"](method="REQUEST", uid=m["ics_uid"], sequence=m["sequence"],
                                    start=start, end=end, summary=f"{m['title']} ({other})",
                                    location=where, description=text,
-                                   organizer_email=ctx["ORGANIZER_EMAIL"], attendee_emails=emails)
+                                   organizer_email=organizer, attendee_emails=emails)
             kwargs = dict(ics=ics, ics_method="REQUEST")
             if can_html:
                 lnk = "color:#1D9E75;font-weight:600;text-decoration:none;margin-right:18px"
@@ -145,7 +151,10 @@ def register(app, ctx: dict):
                     note=f"Your answer is private: {html.escape(other)} never sees it, only whether it&rsquo;s on. "
                          "No reply counts as yes. If either of you says no, it quietly cancels for both.",
                     after="Calendar invite attached", preheader=f"{m['title']} with {other}, {when}")
-            sender.send(p["email"], f"{m['title']} with {other}: still keen to meet?", text, **kwargs)
+            try:
+                sender.send(p["email"], f"{m['title']} with {other}: still keen to meet?", text, **kwargs)
+            except Exception as e:  # noqa: BLE001  a saved booking must never show an error page
+                print(f"[email] still-keen to meeting {mid} failed: {e!r}"[:300], flush=True)
 
     # ------------------------------------------------------------ front page
     # The explainer takes over "/", and the "set up a meeting" form moves to /new.
@@ -242,10 +251,6 @@ def register(app, ctx: dict):
     # Nothing goes to the other person until the organiser confirms from their
     # own inbox, so the site can't be used to email strangers.
     render, gate = ctx["render"], ctx["gate"]
-
-    def _sender_for(m):
-        s = ctx["SENDER"]
-        return s.for_meeting(m) if hasattr(s, "for_meeting") else s
 
     def send_confirm(mid):
         m = store.get_meeting(mid)

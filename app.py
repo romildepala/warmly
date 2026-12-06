@@ -666,10 +666,13 @@ def send_invites(mid):
                         summary=m["title"], location=m["location"] or "",
                         description=_invite_body(m, p["token"]),
                         organizer_email=org, attendee_emails=emails)
-        snd.send(p["email"], f"{m['title']} — only if you’re both up for it",
-                    _invite_body(m, p["token"]),
-                    body_html=_invite_body_html(m, p["token"]),
-                    ics=ics, ics_method="REQUEST")
+        try:
+            snd.send(p["email"], f"{m['title']} — only if you’re both up for it",
+                     _invite_body(m, p["token"]),
+                     body_html=_invite_body_html(m, p["token"]),
+                     ics=ics, ics_method="REQUEST")
+        except Exception as e:  # noqa: BLE001
+            print(f"[email] invite for meeting {mid} failed: {e!r}"[:300], flush=True)
 
 
 def send_cancel(mid):
@@ -691,7 +694,10 @@ def send_cancel(mid):
         details=(m["title"], [when]),
         note="Nobody&rsquo;s to blame: you both get exactly this same email. Set up a new one any time.")
     for p in parts:
-        snd.send(p["email"], f"{m['title']} — cancelled", body, body_html=body_html, ics=ics, ics_method="CANCEL")
+        try:
+            snd.send(p["email"], f"{m['title']} — cancelled", body, body_html=body_html, ics=ics, ics_method="CANCEL")
+        except Exception as e:  # noqa: BLE001
+            print(f"[email] cancel for meeting {mid} failed: {e!r}"[:300], flush=True)
 
 
 # ---------- reminders (run from cron) ----------

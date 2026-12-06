@@ -90,6 +90,19 @@ check("Booked" in r.text, "someone books Sam")
 check(sorted(m["to"] for m in emailer.OUTBOX) == ["ada@example.com", "sam@example.com"], "invites go to the booker and Sam")
 check(any("Intro call with Sam Taylor" in m["subject"] for m in emailer.OUTBOX), "invite names Sam and the meeting type")
 check(slot not in guest.get("/sam-taylor/intro").text, "booked time disappears")
+
+# --- a mail failure must not turn a saved booking into an error page
+slot2 = next(x for x, h in zip(starts, hrs) if h.date() == day and h.strftime("%H:%M") != "09:00")
+_real_send = emailer.DevConsoleSender.send
+def _boom(self, *a, **k):
+    raise RuntimeError("smtp down")
+emailer.DevConsoleSender.send = _boom
+try:
+    r = guest.post("/sam-taylor/intro", data={"start": slot2, "length": "30", "name": "Bo", "email": "bo@example.com",
+                                              "where_type": "video"})
+finally:
+    emailer.DevConsoleSender.send = _real_send
+check(r.status_code == 200 and "Booked" in r.text, "booking still confirms when email sending fails")
 check("Ada" in c.get("/app").text, "Sam's portal shows the meeting")
 
 # --- Sam's own links
