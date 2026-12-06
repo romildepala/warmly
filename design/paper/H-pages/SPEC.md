@@ -59,7 +59,7 @@ The table called `user_pages` in the code means meeting types. To avoid mixing t
 - `POST /pages/confirm/<token>`: the page goes live and shows "… is live".
 - `GET /app/use/<handle>`: switches the page you're editing (it must be one of your own pages), then redirects back. The H4 switcher links here.
 - `/app/types`: shows and adds meeting types for the current page only. The heading area names the page.
-- `GET /app`: Home. One card per page, in the order of `/app/pages`. Each card has the page link, its meeting types and links, and its calendar line (rule 9).
+- `GET /app`: Home. One card per page, in the order of `/app/pages`. Each card has the page link, its meeting types and links, and its "Invites and meetings go to <email>" line (rule 9).
 - `/<handle>`: the public page for any page. Before confirmation it shows "This page isn't taking bookings yet".
 
 ## Edge cases
