@@ -60,6 +60,7 @@ check(c.get("/app/handle-check?name=book").json()["ok"] is False, "reserved name
 r = c.post("/app/welcome", data={"name": "Sam Taylor", "handle": "Sam Taylor", "timezone": "Europe/London"})
 u = store.get_user_by_email("sam@example.com")
 check(u["handle"] == "sam-taylor" and u["name"] == "Sam Taylor", "welcome saves name and link")
+store.update_user(u["id"], holidays="off")  # keep these checks independent of the real date
 check([p["slug"] for p in store.list_pages(u["id"])] == ["quick", "intro"], "two starter meeting types made")
 check("/auth/google?connect=1" in r.text and "Paste its link" in r.text, "calendars page offers Google and a link")
 

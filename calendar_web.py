@@ -16,6 +16,7 @@ import hmac
 import html
 import inspect
 import json
+import re
 import os
 import time as _time
 import uuid
@@ -41,6 +42,9 @@ def _config():
     if not Path(calcore.DEFAULT_CONFIG).exists():
         return None
     return calcore.load_config()
+
+
+EMAIL_RE = re.compile(r"^[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+$")
 
 
 def register(app, ctx: dict):
@@ -94,7 +98,9 @@ def register(app, ctx: dict):
         return s.for_meeting(m) if hasattr(s, "for_meeting") else s
 
     def create_booking(*, booker_name, booker_email, owner_email, owner_name, title,
-                       start_utc, minutes, where_type, where_text, zone, cancel_emails=True):
+                       start_utc, minutes, where_type, where_text, zone, cancel_emails=True,
+                       guests=(), booking=None):
+        booking = booking or {}
         location, meet_url, maps_link = ctx["resolve_where"](where_type, where_text.strip())
         end_utc = start_utc + timedelta(minutes=minutes)
         kw = dict(title=title, start_at=start_utc.replace(tzinfo=None).isoformat(),
@@ -112,8 +118,16 @@ def register(app, ctx: dict):
             kw["tz"] = str(zone)
         if "cancel_emails" in params:
             kw["cancel_emails"] = 1 if cancel_emails else 0
+        if "guests" in params:
+            kw.update(guests=list(guests), keen_check=1 if booking.get("keen_check", True) else 0,
+                      quorum=int(booking.get("quorum", 0) or 0), book_path=booking.get("book_path", ""),
+                      nudges=booking.get("nudges", "24,2"))
         mid = store.create_meeting(**kw)
-        send_still_keen(mid, names={booker_email: owner_name, owner_email: booker_name}, zone=zone)
+        more = (f" and {len(guests)} other" + ("s" if len(guests) > 1 else "")) if guests else ""
+        names = {booker_email: owner_name + more, owner_email: booker_name + more}
+        for g in guests:
+            names[g] = f"{owner_name} and {booker_name}"
+        send_still_keen(mid, names=names, zone=zone)
         return mid
 
     def send_still_keen(mid, *, names, zone):
@@ -129,16 +143,37 @@ def register(app, ctx: dict):
         organizer = (ctx["SENDER"].organizer_for(m) if hasattr(ctx["SENDER"], "organizer_for")
                      else ctx["ORGANIZER_EMAIL"])
         can_html = "body_html" in inspect.signature(sender.send).parameters
+        keen = bool(int(m.get("keen_check", 1) if m.get("keen_check") is not None else 1))
+        rule = ctx["group_rule_text"](m) if "group_rule_text" in ctx else ""
         for p in parts:
             other = names.get(p["email"], "them")
             base = f"{ctx['BASE_URL']}/v/{p['token']}"
+            if not keen:
+                text = (f"{m['title']} with {other}\n{when} ({zone})\n{where}\n\n"
+                        f"You're booked. Need to cancel? {base}?choice=no\n")
+                ics = ctx["build_ics"](method="REQUEST", uid=m["ics_uid"], sequence=m["sequence"],
+                                       start=start, end=end, summary=f"{m['title']} ({other})",
+                                       location=where, description=text,
+                                       organizer_email=organizer, attendee_emails=emails)
+                kwargs = dict(ics=ics, ics_method="REQUEST")
+                if can_html:
+                    kwargs["body_html"] = design.email_html(
+                        heading="You’re booked",
+                        details=(f"{m['title']} with {other}", [f"{when} ({zone})", where]),
+                        buttons=[("Need to cancel?", f"{base}?choice=no", "ghost")],
+                        after="Calendar invite attached", preheader=f"{m['title']} with {other}, {when}")
+                try:
+                    sender.send(p["email"], f"Booked: {m['title']} with {other}", text, **kwargs)
+                except Exception as e:  # noqa: BLE001
+                    print(f"[email] booking email for meeting {mid} failed: {e!r}"[:300], flush=True)
+                continue
             text = (f"{m['title']} with {other}\n{when} ({zone})\n{where}\n\n"
                     f"Still keen to meet?\n"
                     f"  Yes         {base}?choice=yes\n"
                     f"  Don't mind  {base}?choice=dont_mind\n"
                     f"  No          {base}?choice=no\n\n"
                     f"Private: {other} never sees your answer, only whether it's on.\n"
-                    f"No reply counts as yes. If either of you says no, it quietly cancels for both.\n")
+                    f"{rule}\n")
             ics = ctx["build_ics"](method="REQUEST", uid=m["ics_uid"], sequence=m["sequence"],
                                    start=start, end=end, summary=f"{m['title']} ({other})",
                                    location=where, description=text,
@@ -153,7 +188,7 @@ def register(app, ctx: dict):
                              ("Don\u2019t mind", f"{base}?choice=dont_mind", "ghost"),
                              ("No", f"{base}?choice=no", "ghost")],
                     note=f"Your answer is private: {html.escape(other)} never sees it, only whether it&rsquo;s on. "
-                         "No reply counts as yes. If either of you says no, it quietly cancels for both.",
+                         + html.escape(rule),
                     after="Calendar invite attached", preheader=f"{m['title']} with {other}, {when}")
             try:
                 sender.send(p["email"], f"{m['title']} with {other}: still keen to meet?", text, **kwargs)
@@ -411,7 +446,17 @@ def register(app, ctx: dict):
         return HTMLResponse(ui.pick_page(
             base=base, owner=booking.get("owner_name", "me"), intro=booking.get("intro", ""),
             zone=str(zone), lengths=lengths, length=length, slots_by_day=by_day,
-            title=booking.get("title", ""), look=look))
+            title=booking.get("title", ""), look=look, keen_note=keen_note(booking)))
+
+    def keen_note(booking):
+        """The rule shown on the booking pages ('' = normal booking, no keen step)."""
+        if not booking.get("keen_check", True):
+            return ""
+        q = int(booking.get("quorum", 0) or 0)
+        if q:
+            return (f"<b>Only if enough of you are keen</b>After booking, everyone answers privately. "
+                    f"It goes ahead while at least {q} of you are in.")
+        return None  # the standard two-person wording
 
     def show_form(kind, key, start, length, embed, theme):
         r = resolve(kind, key)
@@ -428,10 +473,11 @@ def register(app, ctx: dict):
         return HTMLResponse(ui.form_page(
             base=base, owner=booking.get("owner_name", "me"), intro=booking.get("intro", ""),
             zone=str(zone), length=length, start=start, when=when,
-            title=booking.get("title", ""), look=look))
+            title=booking.get("title", ""), look=look, keen_note=keen_note(booking),
+            max_guests=int(booking.get("max_guests", 0) or 0)))
 
     def do_submit(kind, key, request, start, length, name, email, title, where_type, where_text,
-                  embed, theme):
+                  embed, theme, guests=""):
         r = resolve(kind, key)
         if not r:
             return closed_page(_look({}, embed, theme))
@@ -457,6 +503,17 @@ def register(app, ctx: dict):
             return HTMLResponse(ui.message_page("Taken", "Sorry, that time just went",
                                                 "Someone booked it a moment ago.",
                                                 link=back, link_text="Pick another time", look=look))
+        max_g = int(booking.get("max_guests", 0) or 0)
+        guest_list = []
+        for g in re.split(r"[\s,;]+", guests or ""):
+            g = g.strip().lower()
+            if g and g not in guest_list and g not in (email.strip().lower(), booking["owner_email"].lower()):
+                guest_list.append(g)
+        if guest_list and (len(guest_list) > max_g or not all(EMAIL_RE.match(g) for g in guest_list)):
+            return HTMLResponse(ui.message_page(
+                "Booking", "Check the guest emails",
+                (f"You can add up to {max_g} guests, as email addresses." if max_g else "This meeting can't have guests."),
+                link=back, link_text="Back", look=look), status_code=400)
         if link and link["mode"] == "once" and not store.use_link(link["code"]):
             return closed_page(look)
         owner = booking.get("owner_name", "me")
@@ -465,7 +522,8 @@ def register(app, ctx: dict):
                              owner_email=booking["owner_email"], owner_name=owner,
                              title=title, start_utc=t, minutes=length,
                              where_type=where_type, where_text=where_text, zone=zone,
-                             cancel_emails=booking.get("cancel_emails", True))
+                             cancel_emails=booking.get("cancel_emails", True),
+                             guests=guest_list, booking=booking)
         m = store.get_meeting(mid)
         local = t.astimezone(zone)
         when = f"{local:%a %d %b %Y}, {local:%H:%M} to {local + timedelta(minutes=length):%H:%M}"
@@ -475,8 +533,10 @@ def register(app, ctx: dict):
             "Booked", "Booked",
             f"A calendar invite is on its way to {html.escape(email.strip())}.",
             ok=True, look=look,
-            summary=summary + "<p class=note>You'll also get a short <b>Still keen?</b> "
-                              "email. Your answer stays private.</p>"))
+            summary=summary + ("<p class=note>You'll also get a short <b>Still keen?</b> "
+                               "email. Your answer stays private.</p>" if booking.get("keen_check", True) else "")
+                    + (f"<p class=note>Your guests get the invite too: {html.escape(', '.join(guest_list))}.</p>"
+                       if guest_list else "")))
 
     @app.get("/book", response_class=HTMLResponse)
     def booking_root():
@@ -498,9 +558,9 @@ def register(app, ctx: dict):
     def booking_submit(request: Request, slug: str, start: str = Form(...), length: int = Form(30),
                        name: str = Form(...), email: str = Form(...), title: str = Form(""),
                        where_type: str = Form("video"), where_text: str = Form(""),
-                       embed: str = Form(""), theme: str = Form("")):
+                       embed: str = Form(""), theme: str = Form(""), guests: str = Form("")):
         return do_submit("book", slug, request, start, length, name, email, title,
-                         where_type, where_text, embed, theme)
+                         where_type, where_text, embed, theme, guests=guests[:2000])
 
     @app.get("/b/{code}", response_class=HTMLResponse)
     def link_page(code: str, len: int = 0, embed: str = "", theme: str = ""):
@@ -514,9 +574,9 @@ def register(app, ctx: dict):
     def link_submit(request: Request, code: str, start: str = Form(...), length: int = Form(30),
                     name: str = Form(...), email: str = Form(...), title: str = Form(""),
                     where_type: str = Form("video"), where_text: str = Form(""),
-                    embed: str = Form(""), theme: str = Form("")):
+                    embed: str = Form(""), theme: str = Form(""), guests: str = Form("")):
         return do_submit("link", code, request, start, length, name, email, title,
-                         where_type, where_text, embed, theme)
+                         where_type, where_text, embed, theme, guests=guests[:2000])
 
     # ------------------------------------------------------------ embed on other sites
     @app.get("/embed.js")

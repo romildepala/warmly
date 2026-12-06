@@ -180,6 +180,130 @@ def read_calendar(cal, start, end):
     return sources.read_ics({"name": cal["label"] or "Calendar", "url": cal["url"]}, start, end)
 
 
+# ---------------------------------------------------------------- bank holidays
+HOLIDAY_COUNTRIES = {
+    "GB": "United Kingdom (England & Wales)", "GB-SCT": "United Kingdom (Scotland)", "GB-NIR": "United Kingdom (Northern Ireland)",
+    "IE": "Ireland", "US": "United States", "CA": "Canada", "AU": "Australia", "NZ": "New Zealand", "IN": "India",
+    "SG": "Singapore", "AE": "United Arab Emirates", "ZA": "South Africa", "FR": "France", "DE": "Germany", "ES": "Spain",
+    "IT": "Italy", "NL": "Netherlands", "BE": "Belgium", "PT": "Portugal", "CH": "Switzerland", "AT": "Austria",
+    "SE": "Sweden", "NO": "Norway", "DK": "Denmark", "FI": "Finland", "PL": "Poland", "JP": "Japan", "BR": "Brazil",
+    "MX": "Mexico", "HK": "Hong Kong",
+}
+_holiday_cache = {}  # (code, year) -> (monotonic time, {date: name})
+
+
+def country_for_zone(zone):
+    """Best guess at a country from a time zone, using the system zone table."""
+    if zone in ("Europe/London",):
+        return "GB"
+    try:
+        for line in open("/usr/share/zoneinfo/zone.tab", encoding="utf-8"):
+            if line.startswith("#"):
+                continue
+            parts = line.split("\t")
+            if len(parts) >= 3 and parts[2].strip() == zone:
+                return parts[0] if parts[0] in HOLIDAY_COUNTRIES else ""
+    except OSError:
+        pass
+    return {"America/New_York": "US", "America/Chicago": "US", "America/Denver": "US", "America/Los_Angeles": "US",
+            "Europe/Dublin": "IE", "Europe/Paris": "FR", "Europe/Berlin": "DE", "Europe/Madrid": "ES",
+            "Asia/Kolkata": "IN", "Australia/Sydney": "AU", "Asia/Singapore": "SG", "Asia/Dubai": "AE"}.get(zone, "")
+
+
+def holiday_code(user):
+    """'' when off, else a code from HOLIDAY_COUNTRIES. 'auto' (the default) follows the time zone."""
+    v = (user.get("holidays") if hasattr(user, "get") else None) or "auto"
+    if v == "off":
+        return ""
+    if v == "auto":
+        return country_for_zone(user["timezone"] or "Europe/London")
+    return v if v in HOLIDAY_COUNTRIES else ""
+
+
+def holidays_for(code, year):
+    hit = _holiday_cache.get((code, year))
+    if hit and _time.monotonic() - hit[0] < 86400:
+        return hit[1]
+    country, _, sub = code.partition("-")
+    days = {}
+    try:
+        import holidays as _hol  # offline list, many countries
+        if country == "GB":
+            sub = sub or "ENG"
+        h = _hol.country_holidays(country, subdiv=sub or None, years=year)
+        days = {d: n for d, n in h.items()}
+    except Exception:
+        try:  # fallback: public holiday service
+            rows = _http_json(f"https://date.nager.at/api/v3/PublicHolidays/{year}/{country}")
+            want = f"GB-{sub or 'ENG'}" if country == "GB" else ""
+            for r in rows:
+                if r.get("global", True) or (want and want in (r.get("counties") or [])):
+                    days[datetime.fromisoformat(r["date"]).date()] = r.get("localName") or r.get("name", "Holiday")
+        except Exception as e:  # noqa: BLE001
+            print(f"[holidays] couldn't load {code} {year}: {e}"[:200], flush=True)
+            return {}
+    _holiday_cache[(code, year)] = (_time.monotonic(), days)
+    return days
+
+
+def holiday_busy(user, start, end):
+    code = holiday_code(user)
+    if not code:
+        return []
+    zone = ZoneInfo(user["timezone"] or "Europe/London")
+    out = []
+    for year in range(start.year, end.year + 1):
+        for d, name in holidays_for(code, year).items():
+            s = datetime(d.year, d.month, d.day, tzinfo=zone)
+            if s.astimezone(timezone.utc) < end and (s + timedelta(days=1)).astimezone(timezone.utc) > start:
+                out.append(Busy(s.astimezone(timezone.utc), (s + timedelta(days=1)).astimezone(timezone.utc),
+                                "Bank holiday", name))
+    return out
+
+
+def holiday_row(user, icon=""):
+    code = holiday_code(user)
+    cur = (user.get("holidays") or "auto")
+    auto = country_for_zone(user["timezone"] or "Europe/London")
+    opts = ([("auto", f"Automatic ({HOLIDAY_COUNTRIES[auto]})" if auto else "Automatic (none for your time zone)")]
+            + sorted(HOLIDAY_COUNTRIES.items(), key=lambda kv: kv[1]))
+    select = ("<select name=holidays aria-label='Which country'>" + "".join(
+        f"<option value='{k}'{' selected' if k == cur else ''}>{html.escape(v)}</option>" for k, v in opts) + "</select>")
+    status = ("<span class='tagp on'><span class=dot></span>Blocking</span>" if code
+              else "<span class=tagp>Off</span>")
+    toggle = ("<form method=post action='/app/calendars/holidays' style='margin:0'><input type=hidden name=holidays value=off>"
+              "<button class=sbtn>Turn off</button></form>" if code else
+              "<form method=post action='/app/calendars/holidays' style='margin:0'><input type=hidden name=holidays value=auto>"
+              "<button class=sbtn>Turn on</button></form>")
+    name = HOLIDAY_COUNTRIES.get(code, "") if code else "Not blocking any days"
+    return ("<div class=calrow><span class='ic l'>" + icon + "</span>"
+            f"<div class=tx><b>Bank holidays</b><span>{html.escape(name)}</span>"
+            "<details class=hol><summary>Change country</summary>"
+            f"<form method=post action='/app/calendars/holidays' class=holform>{select}<button class=sbtn>Save</button></form>"
+            "</details></div>" + status + toggle + "</div>"
+            "<style>.hol summary{cursor:pointer;font-size:12px;color:var(--muted);margin-top:2px}"
+            ".holform{display:flex;gap:6px;margin-top:6px}.holform select{height:34px;font-size:13px;max-width:260px}</style>")
+
+
+def full_days(user, meetings):
+    """Whole-day blocks for days that already have the user's daily maximum of meetings."""
+    cap = int(user.get("daily_max") or 0) if hasattr(user, "get") else 0
+    if cap <= 0:
+        return []
+    zone = ZoneInfo(user["timezone"] or "Europe/London")
+    per_day = {}
+    for m in meetings:
+        d = datetime.fromisoformat(m["start_at"]).replace(tzinfo=timezone.utc).astimezone(zone).date()
+        per_day[d] = per_day.get(d, 0) + 1
+    out = []
+    for d, n in per_day.items():
+        if n >= cap:
+            s = datetime(d.year, d.month, d.day, tzinfo=zone)
+            out.append(Busy(s.astimezone(timezone.utc), (s + timedelta(days=1)).astimezone(timezone.utc),
+                            "Daily limit"))
+    return out
+
+
 def user_busy(user, fresh=False):
     hit = _busy_cache.get(user["id"])
     if hit and not fresh and _time.monotonic() - hit[0] < BUSY_TTL:
@@ -195,9 +319,12 @@ def user_busy(user, fresh=False):
                     store.set_calendar_error(cal["id"], "")
             except Exception as e:  # one broken calendar shouldn't break the page
                 store.set_calendar_error(cal["id"], (f"{type(e).__name__}: {e}")[:500])
+        blocks += holiday_busy(user, start, end)
         _busy_cache[user["id"]] = (_time.monotonic(), blocks)
         blocks = list(blocks)
-    for m in store.held_meetings_for(user["email"]):
+    held = store.held_meetings_for(user["email"])
+    blocks += full_days(user, held)
+    for m in held:
         blocks.append(Busy(datetime.fromisoformat(m["start_at"]).replace(tzinfo=timezone.utc),
                            datetime.fromisoformat(m["end_at"]).replace(tzinfo=timezone.utc),
                            "Schrödinger's Meeting", m["title"]))
@@ -233,6 +360,11 @@ def booking_for(user, *, minutes, title, page=None):
         "slot_step_min": 15 if int(minutes) < 30 else 30,
         "_busy": lambda: user_busy(user),
         "cancel_emails": cancel_emails_on(user, page),
+        "keen_check": bool(int(page["keen_check"])) if page is not None and page.get("keen_check") is not None else True,
+        "max_guests": int(page["max_guests"]) if page is not None and page.get("max_guests") is not None else 5,
+        "quorum": int(page["quorum"]) if page is not None and page.get("quorum") is not None else 0,
+        "book_path": f"/{user['handle']}/{page['slug']}" if page is not None else "",
+        "nudges": user.get("nudges") if user.get("nudges") is not None else "24,2",
     }, {"timezone": user["timezone"] or "Europe/London"}
 
 
@@ -627,7 +759,10 @@ def register(app, ctx):
             start = datetime.fromisoformat(m["start_at"]).replace(tzinfo=timezone.utc).astimezone(zone)
             mins = int((datetime.fromisoformat(m["end_at"]) - datetime.fromisoformat(m["start_at"])).total_seconds() // 60)
             who = (m.get("initiator_name") or "").strip() if other else ""
-            upcoming.append({"who": who or other or "Someone", "title": m["title"],
+            n_people = len(m["people"])
+            if n_people > 2:
+                who = f"{who or other or 'Someone'} + {n_people - 2}"
+            upcoming.append({"id": m["id"], "who": who or other or "Someone", "title": m["title"],
                              "when": f"{start:%a %d %b} · {start:%H:%M} · {mins} min",
                              "status": "Waiting to confirm" if m["status"] == "pending" else "On"})
         links = []
@@ -643,8 +778,10 @@ def register(app, ctx):
         pages = {"me": {"owner_email": u["email"], "lengths": [30]}}
         html_ = ui.portal_page(
             action="/app/links", base_url=base_url(), pages=pages, links=links, upcoming=upcoming,
-            made=made, error=error[:200], notice=("Saved. New links will start from these settings."
-                                                  if notice == "defaults" else ""),
+            made=made, error=error[:200], notice={"defaults": "Saved. New links will start from these settings.",
+                                                  "cancelled": "Cancelled. Everyone's been told and it's out of the calendars.",
+                                                  "moved": "Done. They've been sent a link to pick a new time."}.get(notice, ""),
+            manage_upcoming=True,
             defaults=store.get_settings(f"u:{u['id']}:"), page_path=lambda sl: f"/{u['handle']}/{sl}",
             standing_pages=user_pages_map(u), standing_title="Your meeting types",
             heading=greeting(u, zone), nav=nav_html(u, "/app"), after_heading=publink(u), subtitle="")
@@ -713,15 +850,33 @@ def register(app, ctx):
         for p in store.list_pages(u["id"]):
             path = f"/{u['handle']}/{p['slug']}"
             url = base_url() + path
-            pv = int(p["cancel_emails"]) if "cancel_emails" in p.keys() else -1
-            on = cancel_emails_on(u, p)
-            ce_opts = "".join(f"<option value={v}{' selected' if v == pv else ''}>{esc(t)}</option>" for v, t in
-                              [(-1, f"Same as my default ({'email' if cancel_emails_on(u) else 'calendar only'})"),
-                               (1, "Email you both"), (0, "Calendar only, no email")])
-            ce_form = (f"<form method=post action='/app/types/{esc(p['id'])}/cancel-emails' class=ceform>"
-                       f"<label class=sub for=ce{esc(p['id'])}>If it&rsquo;s called off:</label> "
-                       f"<select id=ce{esc(p['id'])} name=cancel_emails>{ce_opts}</select> "
-                       "<button class=sbtn>Save</button></form>")
+            pv = int(p["cancel_emails"]) if p.get("cancel_emails") is not None else -1
+            keen = int(p["keen_check"]) if p.get("keen_check") is not None else 1
+            mg = int(p["max_guests"]) if p.get("max_guests") is not None else 5
+            qv = int(p["quorum"]) if p.get("quorum") is not None else 0
+
+            def sel(name, options, cur, pid=p["id"]):
+                return (f"<select name={name} id={name}{esc(pid)}>" + "".join(
+                    f"<option value={v}{' selected' if v == cur else ''}>{esc(t)}</option>" for v, t in options)
+                    + "</select>")
+            ce_opts = [(-1, f"Same as my default ({'email' if cancel_emails_on(u) else 'calendar only'})"),
+                       (1, "Email everyone"), (0, "Calendar only, no email")]
+            summary = ("Only if keen" if keen else "Normal booking") + (
+                f" · up to {mg} guest{'s' if mg != 1 else ''}" if mg else " · no guests") + (
+                f" · goes ahead with {qv}+ people" if keen and qv else "")
+            ce_form = (f"<details class=opts><summary>{esc(summary)}</summary>"
+                       f"<form method=post action='/app/types/{esc(p['id'])}/options' class=optform>"
+                       f"<label for=keen_check{esc(p['id'])}>How it works</label>"
+                       + sel("keen_check", [(1, "Only if keen: everyone answers privately"),
+                                            (0, "Normal booking: no keen check")], keen)
+                       + f"<label for=max_guests{esc(p['id'])}>Guests the booker can add</label>"
+                       + sel("max_guests", [(0, "None")] + [(n, f"Up to {n}") for n in (1, 2, 3, 5, 10)], mg)
+                       + f"<label for=quorum{esc(p['id'])}>With guests, it goes ahead if</label>"
+                       + sel("quorum", [(0, "Everyone is in (any no cancels it)")]
+                             + [(n, f"At least {n} people are in") for n in range(2, 11)], qv)
+                       + f"<label for=cancel_emails{esc(p['id'])}>If it&rsquo;s called off</label>"
+                       + sel("cancel_emails", ce_opts, pv)
+                       + "<button class=sbtn>Save</button></form></details>")
             rows.append(f"<div class=listrow><div><b>{esc(p['title'])}</b> · {p['minutes']} min"
                         f"<div class=sub>{esc(path)}</div>{ce_form}</div><div class=acts style='display:flex;gap:6px'>"
                         f"<button type=button class=sbtn data-copy='{esc(url)}'>Copy link</button>"
@@ -739,15 +894,21 @@ def register(app, ctx):
                  "<div><label class=t for=sl>Link ending <span style='font-weight:400;color:var(--muted)'>(optional)</span></label>"
                  f"<div class=lname><span>/{esc(u['handle'])}/</span><input id=sl name=slug maxlength=40 placeholder='coffee'></div></div></div>"
                  f"<label class=t>Length</label><div class=chips>{lens}</div>"
+                 "<label class=t>How it works</label><div class=chips>"
+                 "<label><input type=radio name=keen_check value=1 checked><span>Only if keen</span></label>"
+                 "<label><input type=radio name=keen_check value=0><span>Normal booking</span></label></div>"
+                 "<p class=note style='margin:6px 0 0'>Only if keen: after booking, everyone privately says if they&rsquo;re "
+                 "still keen. Normal booking: it just goes in the calendar, like any booking page.</p>"
                  "<label class=t>If it&rsquo;s called off</label>" + cancel_choice_chips(-1, with_default=True)
                  + "<button class=btn type=submit>Add</button></form>"
-                 "<style>.ceform{display:flex;align-items:center;gap:6px;margin-top:8px;flex-wrap:wrap}"
-                 ".ceform select{width:auto;height:34px;padding:0 8px;font-size:13px}.ceform .sub{margin:0}</style>")
+                 "<style>.opts{margin-top:8px}.opts summary{cursor:pointer;font-size:13px;color:var(--muted)}"
+                 ".optform{display:grid;gap:6px;margin-top:10px;max-width:420px}.optform label{font-size:13px;font-weight:600;margin:4px 0 0}"
+                 ".optform select{height:38px;padding:0 10px;font-size:14px}.optform .sbtn{justify-self:start;margin-top:6px}</style>")
         return app_page(u, "/app/types", "Meeting types", inner, error=error)
 
     @app.post("/app/types")
     def app_types_add(request: Request, title: str = Form(...), slug: str = Form(""), minutes: int = Form(30),
-                      cancel_emails: int = Form(-1)):
+                      cancel_emails: int = Form(-1), keen_check: int = Form(1)):
         u, redirect = need_user(request)
         if redirect:
             return redirect
@@ -761,8 +922,20 @@ def register(app, ctx):
         if len(store.list_pages(u["id"])) >= 20:
             return app_types(request, error="That's 20 meeting types. Remove one first.")
         store.add_page(u["id"], slug=slug, title=title.strip()[:60], minutes=minutes,
-                       cancel_emails=cancel_emails if cancel_emails in (-1, 0, 1) else -1)
+                       cancel_emails=cancel_emails if cancel_emails in (-1, 0, 1) else -1,
+                       keen_check=0 if keen_check == 0 else 1)
         return RedirectResponse("/app/types", status_code=303)
+
+    @app.post("/app/types/{pid}/options")
+    def app_types_options(request: Request, pid: str, keen_check: int = Form(1), max_guests: int = Form(5),
+                          quorum: int = Form(0), cancel_emails: int = Form(-1)):
+        u, redirect = need_user(request)
+        if redirect:
+            return redirect
+        store.update_page(u["id"], pid, keen_check=0 if keen_check == 0 else 1,
+                          max_guests=max(0, min(max_guests, 10)), quorum=max(0, min(quorum, 11)),
+                          cancel_emails=cancel_emails if cancel_emails in (-1, 0, 1) else -1)
+        return RedirectResponse("/app/types?notice=saved", status_code=303)
 
     @app.post("/app/types/{pid}/cancel-emails")
     def app_types_cancel_emails(request: Request, pid: str, cancel_emails: int = Form(-1)):
@@ -839,7 +1012,9 @@ def register(app, ctx):
                      "<span class=fr>You&rsquo;re free</span><div class='bar free'><i style='left:0;width:10%'></i><i style='left:32%;width:8%'></i>"
                      "<i style='left:54%;width:6%'></i><i style='left:72%;width:28%'></i></div></div></div></section>"
                      "<section class='panel calbox'><h2>Connect a calendar</h2>"
-                     + connect_buttons() + ics_form() + PRIVACY_NOTE + "</section></div>")
+                     + connect_buttons() + ics_form()
+                     + "<div class=callist style='margin-top:18px'>" + holiday_row(u, CAL_ICON) + "</div>"
+                     + PRIVACY_NOTE + "</section></div>")
             return app_page(u, "/app/calendars", "", f"{msg}{inner}", error="")
         rows = []
         for c in cals:
@@ -865,10 +1040,33 @@ def register(app, ctx):
             adds += "<a class=addpill href='/auth/microsoft'>+ Outlook</a>"
         adds += "<a class=addpill href='#' onclick=\"document.querySelector('.icsbox').open=true;return false\">+ Calendar link</a>"
         inner = (f"<div class=calwrap>{msg}<h1 class=big>Your calendars</h1>"
-                 f"<div class='panel callist'>{''.join(rows)}</div>"
+                 f"<div class='panel callist'>{''.join(rows)}{holiday_row(u, CAL_ICON)}</div>"
                  f"<div class=addrow>{adds}</div>{ics_form()}"
                  f"<a class=btn href='/{esc(u['handle'])}' target=_blank>See my booking page</a>{PRIVACY_NOTE}</div>")
         return app_page(u, "/app/calendars", "", inner)
+
+    @app.post("/app/calendars/holidays")
+    def app_holidays(request: Request, holidays: str = Form("auto")):
+        u, redirect = need_user(request)
+        if redirect:
+            return redirect
+        if holidays in ("auto", "off") or holidays in HOLIDAY_COUNTRIES:
+            store.update_user(u["id"], holidays=holidays)
+            _busy_cache.pop(u["id"], None)
+        return RedirectResponse("/app/calendars", status_code=303)
+
+    @app.post("/app/meetings/{mid}/cancel")
+    def app_meeting_cancel(request: Request, mid: str, move: str = Form("")):
+        u, redirect = need_user(request)
+        if redirect:
+            return redirect
+        m = store.get_meeting(mid)
+        mine = m and any(p["email"].lower() == u["email"] for p in store.get_participants(mid))
+        if mine and ctx["cancel_meeting"](mid, by_host=True, move=move == "1"):
+            _busy_cache.pop(u["id"], None)
+            note = "moved" if move == "1" else "cancelled"
+            return RedirectResponse(f"/app?notice={note}", status_code=303)
+        return RedirectResponse("/app", status_code=303)
 
     @app.post("/app/calendars")
     def app_calendars_add(request: Request, url: str = Form(...), label: str = Form("")):
@@ -927,6 +1125,14 @@ def register(app, ctx):
                  f"<div><label class=t for=mn>Minimum notice (hours)</label><input id=mn name=min_notice_hours type=number min=0 max=336 value={int(u['min_notice_hours'])}></div>"
                  f"<div><label class=t for=bf>Gap between meetings (minutes)</label><input id=bf name=buffer_min type=number min=0 max=120 value={int(u['buffer_min'])}></div></div>"
                  f"<label class=t for=da>How far ahead people can book (days)</label><input id=da name=days_ahead type=number min=1 max=90 value={int(u['days_ahead'])}>"
+                 f"<label class=t for=dm>Most meetings in a day <span style='font-weight:400;color:var(--muted)'>(0 = no limit)</span></label>"
+                 f"<input id=dm name=daily_max type=number min=0 max=20 value={int(u.get('daily_max') or 0)}>"
+                 "<h2 style='margin-top:28px'>&ldquo;Still keen?&rdquo; reminders</h2>"
+                 "<p class=note style='margin-top:0'>Sent only to people who haven&rsquo;t answered yet.</p>"
+                 + "<div class=chips>" + "".join(
+                     f"<label><input type=radio name=nudges value='{v}'{' checked' if (u.get('nudges') if u.get('nudges') is not None else '24,2') == v else ''}><span>{t}</span></label>"
+                     for v, t in (("24,2", "A day before and 2 hours before"), ("24", "A day before"),
+                                  ("2", "2 hours before"), ("", "No reminders"))) + "</div>"
                  "<h2 style='margin-top:28px'>When a meeting is called off</h2>"
                  + cancel_choice_chips(int(u["cancel_emails"]) if "cancel_emails" in u.keys() else 1)
                  + "<p class=note>Either way, it comes out of both calendars. Calendar apps may still show a small "
@@ -941,7 +1147,8 @@ def register(app, ctx):
                           start: str = Form("09:00"), end: str = Form("17:00"),
                           timezone_: str = Form("Europe/London", alias="timezone"),
                           workdays: list[str] = Form([]), min_notice_hours: int = Form(12),
-                          buffer_min: int = Form(15), days_ahead: int = Form(21), cancel_emails: str = Form("")):
+                          buffer_min: int = Form(15), days_ahead: int = Form(21), cancel_emails: str = Form(""),
+                          nudges: str = Form("-"), daily_max: str = Form("")):
         u, redirect = need_user(request)
         if redirect:
             return redirect
@@ -960,6 +1167,10 @@ def register(app, ctx):
                           buffer_min=max(0, min(buffer_min, 120)), days_ahead=max(1, min(days_ahead, 90)))
         if cancel_emails in ("0", "1"):
             store.update_user(u["id"], cancel_emails=int(cancel_emails))
+        if nudges in ("24,2", "24", "2", ""):
+            store.update_user(u["id"], nudges=nudges)
+        if daily_max.strip().isdigit():
+            store.update_user(u["id"], daily_max=max(0, min(int(daily_max), 20)))
         return RedirectResponse("/app/settings?notice=saved", status_code=303)
 
     # ------------------------------------------------------------ public booking for users
@@ -1021,11 +1232,11 @@ def register(app, ctx):
     def user_submit(request: Request, handle: str, slug: str, start: str = Form(...), length: int = Form(30),
                     name: str = Form(...), email: str = Form(...), title: str = Form(""),
                     where_type: str = Form("video"), where_text: str = Form(""),
-                    embed: str = Form(""), theme: str = Form("")):
+                    embed: str = Form(""), theme: str = Form(""), guests: str = Form("")):
         if handle.lower() in RESERVED:
             return ctx["closed_page"]()
         r = ctx["do_submit"]("user", (handle.lower(), slug.lower()), request, start, length, name, email,
-                             title, where_type, where_text, embed, theme)
+                             title, where_type, where_text, embed, theme, guests=guests[:2000])
         u = store.get_user_by_handle(handle.lower())
         if u:
             _busy_cache.pop(u["id"], None)
@@ -1039,7 +1250,7 @@ def ui_privacy():
 <h2>What we keep</h2><ul>
 <li><b>Your account:</b> your email address, your name, your link and your booking settings.</li>
 <li><b>Your calendars:</b> if you connect Google Calendar or Outlook Calendar, we keep a token that lets us ask Google or Microsoft when you are <b>busy or free</b>. For Outlook, Microsoft only offers a permission called &ldquo;read your calendars&rdquo;, but we only ask it for the start and end time of each event and whether it marks you busy. We never fetch or keep the names, guests or details of your events. If you paste a calendar link instead, we keep that link and read it only to find your busy times.</li>
-<li><b>Meetings booked through us:</b> the time, the title, where it is, the two people&rsquo;s names and emails, and each person&rsquo;s private answer to &ldquo;still keen?&rdquo;.</li></ul>
+<li><b>Meetings booked through us:</b> the time, the title, where it is, the names and emails of everyone in it (including any guests the booker adds), and each person&rsquo;s private answer to &ldquo;still keen?&rdquo;.</li></ul>
 <h2>What we do with it</h2><ul>
 <li>Show people the times you are free, without showing what you are doing at other times.</li>
 <li>Send calendar invites, &ldquo;still keen?&rdquo; emails, reminders and cancellations.</li>

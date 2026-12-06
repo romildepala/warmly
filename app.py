@@ -575,6 +575,33 @@ def vote_page(token: str, choice: str = "", saved: str = ""):
                  f"<div class=ds-details><b>{title}</b><div style='text-decoration:line-through'>{sub}</div></div>")
         return _vote_page("Cancelled", inner, under="Cancelled meetings don’t reopen. Set up a new one to try again.")
 
+    if int(_mget(p, "dropped", 0)):
+        inner = (f"<div class='ds-mark grey'>{design.CHECK}</div>"
+                 f"<p class=ds-eyebrow>{title}</p><h1>You&rsquo;re out of this one</h1>"
+                 "<p class=lede>It&rsquo;s been taken out of your calendar. The others aren&rsquo;t told it was you.</p>"
+                 f"<div class=ds-details><b>{title}</b><div style='text-decoration:line-through'>{sub}</div></div>")
+        return _vote_page(m["title"], inner, under="")
+
+    if not int(_mget(m, "keen_check", 1)):
+        guest = p["role"] == "guest"
+        if meeting_started:
+            inner = (f"<p class=ds-eyebrow>{title}</p><h1>It&rsquo;s started</h1>"
+                     f"<div class=ds-details><b>{title}</b><div>{sub}{map_link}</div></div>")
+            return _vote_page(m["title"], inner, under="")
+        ask = choice == "no"
+        btn = ("Yes, take me out" if guest else "Yes, cancel it") if ask else ("Leave this meeting" if guest else "Cancel meeting")
+        action = (f"<form method=post action='/v/{token}'><input type=hidden name=choice value='no'>"
+                  f"<button class='ds-btn {'' if ask else 'ghost'}' style='width:100%'>{btn}</button></form>"
+                  if ask else f"<a class='ds-btn ghost' style='width:100%;text-align:center' href='/v/{token}?choice=no'>{btn}</a>")
+        lede = (("This takes it out of your calendar. The others carry on." if guest else
+                 "This cancels it for everyone and takes it out of their calendars.")
+                if ask else "You&rsquo;re booked. It&rsquo;s in your calendar.")
+        inner = (f"<div class='ds-mark'>{design.CHECK}</div><p class=ds-eyebrow>{title}</p>"
+                 f"<h1>{'Are you sure?' if ask else 'You&rsquo;re booked'}</h1><p class=lede>{lede}</p>"
+                 f"<div class=ds-details><b>{title}</b><div>{sub}{map_link}</div></div>"
+                 f"<div style='margin-top:18px'>{action}</div>")
+        return _vote_page(m["title"], inner, under="")
+
     if meeting_started:
         inner = (f"<p class=ds-eyebrow>{title}</p><h1>Voting has closed</h1>"
                  "<p class=lede>This meeting has already started. Answers can only be changed before it begins.</p>"
@@ -598,9 +625,21 @@ def vote_page(token: str, choice: str = "", saved: str = ""):
              f"<p class=lede>{sub}{map_link}</p>"
              f"<div class=ds-vote>{opt('yes', 'Yes')}{opt('dont_mind', 'Don&rsquo;t mind')}{opt('no', 'No')}</div>"
              f"<div class=ds-private>{design.LOCK}<span>Your answer is private. "
-             "The other person only sees whether it&rsquo;s on.</span></div>"
+             + ("The other person only sees" if len(store.get_participants(m["id"])) <= 2 else "The others only see")
+             + " whether it&rsquo;s on.</span></div>"
              f"{HOW_IT_WORKS}")
-    return _vote_page(m["title"], inner)
+    return _vote_page(m["title"], inner, under=group_rule_text(m))
+
+
+def group_rule_text(m):
+    n = len([x for x in store.get_participants(m["id"]) if not int(_mget(x, "dropped", 0))])
+    q = int(_mget(m, "quorum", 0))
+    if q:
+        return (f"No reply counts as yes. It goes ahead while at least {q} of you are in. "
+                "If you say no, you just step out.")
+    if n > 2:
+        return "No reply counts as yes. If anyone says no, it quietly cancels for everyone."
+    return "No reply counts as yes. If either of you says no, it quietly cancels for both."
 
 
 @app.post("/v/{token}")
@@ -609,7 +648,8 @@ def cast_vote(token: str, choice: str = Form(...)):
     if not m:
         return _not_found_page()
     meeting_started = datetime.fromisoformat(m["start_at"]) <= datetime.now()
-    if m["status"] != "cancelled" and not meeting_started and choice in gate.VALID:
+    if (m["status"] != "cancelled" and not meeting_started and choice in gate.VALID
+            and not int(_mget(p, "dropped", 0))):
         store.set_vote(p["id"], choice)
         apply_gate(m["id"])
     return RedirectResponse(f"/v/{token}?saved={choice}", status_code=303)
@@ -620,10 +660,26 @@ def apply_gate(mid):
     m = store.get_meeting(mid)
     if m["status"] == "cancelled":
         return  # sticky: once cancelled, stays cancelled
-    parts = store.get_participants(mid)
-    if gate.evaluate([p["vote"] for p in parts]) == gate.CANCEL:
-        store.set_status(mid, "cancelled", bump_sequence=True, mark_cancel_sent=True)
-        send_cancel(mid)
+    parts = [p for p in store.get_participants(mid) if not int(_mget(p, "dropped", 0))]
+    if not int(_mget(m, "keen_check", 1)):
+        # normal booking: the booker or host cancelling ends it for all; a guest cancelling just leaves
+        for p in parts:
+            if p["vote"] == gate.NO:
+                if p["role"] == "guest":
+                    store.set_dropped(p["id"])
+                    send_removed(mid, p)
+                else:
+                    cancel_meeting(mid)
+                    return
+        return
+    quorum = int(_mget(m, "quorum", 0))
+    if gate.evaluate_group([p["vote"] for p in parts], quorum) == gate.CANCEL:
+        cancel_meeting(mid)
+    elif quorum:
+        for p in parts:  # still on: anyone who said No just steps out
+            if p["vote"] == gate.NO:
+                store.set_dropped(p["id"])
+                send_removed(mid, p)
 
 
 def _invite_body(m, token):
@@ -694,10 +750,23 @@ def send_invites(mid):
             print(f"[email] invite for meeting {mid} failed: {e!r}"[:300], flush=True)
 
 
-def send_cancel(mid):
+def _mget(m, key, default):
+    return m[key] if key in m.keys() and m[key] is not None else default
+
+
+def _when_label(m):
+    when = _local(m).strftime("%a %-d %b, %H:%M")
+    if m.get("tz"):
+        when += f" ({m['tz'].split('/')[-1].replace('_', ' ')} time)"
+    return when
+
+
+def send_cancel(mid, *, by_host=False, move=False):
+    """Tell everyone still in the meeting it's off, and take it out of their calendars.
+    by_host: the host cancelled it themselves. move: the host wants to find a new time."""
     m = store.get_meeting(mid)
     snd, org = SENDER.for_meeting(m), SENDER.organizer_for(m)
-    parts = store.get_participants(mid)
+    parts = [p for p in store.get_participants(mid) if not int(_mget(p, "dropped", 0))]
     emails = [p["email"] for p in parts]
     ics = build_ics(method="CANCEL", uid=m["ics_uid"], sequence=m["sequence"],
                     start=datetime.fromisoformat(m["start_at"]),
@@ -705,27 +774,81 @@ def send_cancel(mid):
                     summary=m["title"], location=m["location"] or "",
                     description="Cancelled.", organizer_email=org,
                     attendee_emails=emails)
-    # identical body to both - the blameless cancel
-    body = f"{m['title']} — cancelled.\nThis one's off. You've got the time back."
-    when = _local(m).strftime("%a %-d %b, %H:%M")
-    if m.get("tz"):
-        when += f" ({m['tz'].split('/')[-1].replace('_', ' ')} time)"
-    body_html = design.email_html(
-        heading="This one\u2019s off", intro="You&rsquo;ve got the time back. It&rsquo;s been taken out of your calendar.",
-        details=(m["title"], [when]),
-        note="Nobody&rsquo;s to blame: you both get exactly this same email. Set up a new one any time.")
-    quiet = "cancel_emails" in m.keys() and not int(m["cancel_emails"])
-    if quiet:
-        # host chose "calendar only": no "This one's off" message, just the calendar update
-        # (calendars only remove an event when they're sent a CANCEL, so that part has to go out)
-        body = f"Calendar update: {m['title']} ({when}) has been removed from your calendar."
-        body_html = None
+    when = _when_label(m)
+    keen = bool(int(_mget(m, "keen_check", 1)))
+    quiet = not int(_mget(m, "cancel_emails", 1)) and not move
+    book = _mget(m, "book_path", "")
+    rebook = f"{BASE_URL}{book}" if book else ""
     for p in parts:
+        is_host = p["role"] == "invitee" and bool(book)
+        btn = [] if (is_host or not rebook) else [("Pick a new time" if move else "Find another time", rebook, "primary")]
+        if quiet:
+            # host chose "calendar only": no "This one's off" message, just the calendar update
+            # (calendars only remove an event when they're sent a CANCEL, so that part has to go out)
+            subject = f"Removed: {m['title']}"
+            body = f"Calendar update: {m['title']} ({when}) has been removed from your calendar."
+            body_html = None
+        elif move:
+            subject = f"{m['title']} — needs a new time"
+            body = (f"{m['title']} ({when}) needs to move, so it's been taken out of your calendar.\n"
+                    + (f"Pick a new time: {rebook}\n" if btn else ""))
+            body_html = design.email_html(
+                heading="Let’s find a new time",
+                intro="This one needs to move, so it&rsquo;s been taken out of your calendar."
+                      + (" Pick whatever time suits you." if btn else ""),
+                details=(m["title"], [when]), buttons=btn or None)
+        elif by_host or not keen:
+            subject = f"{m['title']} — cancelled"
+            body = f"{m['title']} ({when}) has been cancelled and taken out of your calendar.\n" + (
+                f"Find another time: {rebook}\n" if btn else "")
+            body_html = design.email_html(
+                heading="Meeting cancelled", intro="It&rsquo;s been taken out of your calendar.",
+                details=(m["title"], [when]), buttons=btn or None)
+        else:
+            # identical wording for everyone - the blameless cancel
+            subject = f"{m['title']} — cancelled"
+            body = f"{m['title']} — cancelled.\nThis one's off. You've got the time back.\n" + (
+                f"Find another time: {rebook}\n" if btn else "")
+            everyone = "you both get" if len(parts) <= 2 else "everyone gets"
+            body_html = design.email_html(
+                heading="This one’s off",
+                intro="You&rsquo;ve got the time back. It&rsquo;s been taken out of your calendar.",
+                details=(m["title"], [when]), buttons=btn or None,
+                note=f"Nobody&rsquo;s to blame: {everyone} exactly this same email.")
         try:
-            snd.send(p["email"], f"Removed: {m['title']}" if quiet else f"{m['title']} — cancelled",
-                     body, body_html=body_html, ics=ics, ics_method="CANCEL")
+            snd.send(p["email"], subject, body, body_html=body_html, ics=ics, ics_method="CANCEL")
         except Exception as e:  # noqa: BLE001
             print(f"[email] cancel for meeting {mid} failed: {e!r}"[:300], flush=True)
+
+
+def send_removed(mid, p):
+    """One person is out (they said No in a group, or a guest cancelled): take it out of just their calendar."""
+    m = store.get_meeting(mid)
+    snd, org = SENDER.for_meeting(m), SENDER.organizer_for(m)
+    ics = build_ics(method="CANCEL", uid=m["ics_uid"], sequence=m["sequence"] + 1,
+                    start=datetime.fromisoformat(m["start_at"]),
+                    end=datetime.fromisoformat(m["end_at"]),
+                    summary=m["title"], location=m["location"] or "",
+                    description="Removed.", organizer_email=org, attendee_emails=[p["email"]])
+    when = _when_label(m)
+    body = f"You've stepped out of {m['title']} ({when}). It's been taken out of your calendar."
+    body_html = design.email_html(
+        heading="You’re out of this one",
+        intro="It&rsquo;s been taken out of your calendar. The others aren&rsquo;t told it was you.",
+        details=(m["title"], [when]))
+    try:
+        snd.send(p["email"], f"Removed: {m['title']}", body, body_html=body_html, ics=ics, ics_method="CANCEL")
+    except Exception as e:  # noqa: BLE001
+        print(f"[email] removal for meeting {mid} failed: {e!r}"[:300], flush=True)
+
+
+def cancel_meeting(mid, *, by_host=False, move=False):
+    m = store.get_meeting(mid)
+    if not m or m["status"] == "cancelled":
+        return False
+    store.set_status(mid, "cancelled", bump_sequence=True, mark_cancel_sent=True)
+    send_cancel(mid, by_host=by_host, move=move)
+    return True
 
 
 # ---------- reminders (run from cron) ----------

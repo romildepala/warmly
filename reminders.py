@@ -21,10 +21,13 @@ def sweep(sender, base_url, now=None) -> int:
     for m in store.held_meetings():
         start = datetime.fromisoformat(m["start_at"])
         hrs = (start - now).total_seconds() / 3600
+        if not int(m.get("keen_check", 1) if m.get("keen_check") is not None else 1):
+            continue  # normal booking: no "still keen?" nudges
+        wanted = {x.strip() for x in (m.get("nudges", "24,2") if m.get("nudges") is not None else "24,2").split(",")}
         which = None
-        if 0 < hrs <= 2 and not m["reminded_2h"]:
+        if 0 < hrs <= 2 and not m["reminded_2h"] and "2" in wanted:
             which = "2h"
-        elif 2 < hrs <= 24 and not m["reminded_24h"]:
+        elif 2 < hrs <= 24 and not m["reminded_24h"] and "24" in wanted:
             which = "24h"
         if not which:
             continue
@@ -39,7 +42,7 @@ def sweep(sender, base_url, now=None) -> int:
 
         snd = sender.for_meeting(m) if hasattr(sender, "for_meeting") else sender
         for p in store.get_participants(m["id"]):
-            if p["vote"] is None:  # only nudge those who haven't answered
+            if p["vote"] is None and not p.get("dropped"):  # only nudge those who haven't answered
                 base = f"{base_url}/v/{p['token']}"
                 yes = html_mod.escape(f"{base}?choice=yes")
                 dm  = html_mod.escape(f"{base}?choice=dont_mind")
@@ -61,7 +64,7 @@ def sweep(sender, base_url, now=None) -> int:
                         heading="Still keen? It\u2019s tomorrow",
                         intro="We haven&rsquo;t heard from you yet. Your answer stays private.",
                         details=(title, [when]), buttons=_vote_buttons(base),
-                        note="No reply counts as yes. If either of you says no, it quietly cancels for both.")
+                        note="No reply counts as yes. Your answer stays private.")
                 else:  # 2h
                     subject = f"{title} \u2014 in 2 hours"
                     body_text = (

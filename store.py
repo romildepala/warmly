@@ -167,6 +167,19 @@ MIGRATIONS = [
     ("users", "cancel_emails", "INTEGER NOT NULL DEFAULT 1"),
     ("user_pages", "cancel_emails", "INTEGER NOT NULL DEFAULT -1"),  # -1 = use the host's default
     ("meetings", "cancel_emails", "INTEGER NOT NULL DEFAULT 1"),
+    # keen_check 0 = normal booking (no "still keen?" step); quorum 0 = everyone must be in,
+    # N = goes ahead while at least N people are in (a No just drops that person)
+    ("user_pages", "keen_check", "INTEGER NOT NULL DEFAULT 1"),
+    ("user_pages", "max_guests", "INTEGER NOT NULL DEFAULT 5"),
+    ("user_pages", "quorum", "INTEGER NOT NULL DEFAULT 0"),
+    ("meetings", "keen_check", "INTEGER NOT NULL DEFAULT 1"),
+    ("meetings", "quorum", "INTEGER NOT NULL DEFAULT 0"),
+    ("meetings", "book_path", "TEXT NOT NULL DEFAULT ''"),
+    ("meetings", "nudges", "TEXT NOT NULL DEFAULT '24,2'"),
+    ("participants", "dropped", "INTEGER NOT NULL DEFAULT 0"),
+    ("users", "nudges", "TEXT NOT NULL DEFAULT '24,2'"),
+    ("users", "daily_max", "INTEGER NOT NULL DEFAULT 0"),
+    ("users", "holidays", "TEXT NOT NULL DEFAULT 'auto'"),
 ]
 
 
@@ -195,21 +208,24 @@ def reset_db():
 
 def create_meeting(*, title, start_at, end_at, where_type, location, meet_url,
                    maps_link, ics_uid, initiator_email, initiator_vote, invitee_email,
-                   initiator_name="", notes="", tz="", cancel_emails=1):
+                   initiator_name="", notes="", tz="", cancel_emails=1, guests=(),
+                   keen_check=1, quorum=0, book_path="", nudges="24,2"):
     mid = uuid.uuid4().hex
     now = datetime.utcnow().isoformat()
     with _conn() as c:
         c.execute(
             """INSERT INTO meetings (id, ics_uid, sequence, title, start_at, end_at,
                where_type, location, meet_url, maps_link, initiator_name, notes, tz, cancel_emails,
-               status, created_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'held', ?)""",
+               keen_check, quorum, book_path, nudges, status, created_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'held', ?)""",
             (mid, ics_uid, 0, title, start_at, end_at, where_type, location,
-             meet_url, maps_link, initiator_name, notes, tz or "", 1 if cancel_emails else 0, now),
+             meet_url, maps_link, initiator_name, notes, tz or "", 1 if cancel_emails else 0,
+             1 if keen_check else 0, int(quorum or 0), book_path or "", nudges or "", now),
         )
         for email, role, vote in (
             (initiator_email, "initiator", initiator_vote),
             (invitee_email, "invitee", None),
+            *[(g, "guest", None) for g in guests],
         ):
             c.execute(
                 """INSERT INTO participants (id, meeting_id, email, role, vote, token)
@@ -429,7 +445,7 @@ def get_or_create_user(email, name=""):
 
 
 USER_FIELDS = {"name", "handle", "timezone", "hours", "workdays", "min_notice_hours",
-               "buffer_min", "days_ahead", "cancel_emails"}
+               "buffer_min", "days_ahead", "cancel_emails", "nudges", "daily_max", "holidays"}
 
 
 def update_user(uid, **fields):
@@ -534,17 +550,36 @@ def set_calendar_error(cid, err):
         c.execute("UPDATE user_calendars SET last_error=? WHERE id=?", ((err or "")[:300], cid))
 
 
-def add_page(uid, *, slug, title, minutes, cancel_emails=-1):
+PAGE_FIELDS = {"cancel_emails", "keen_check", "max_guests", "quorum"}
+
+
+def add_page(uid, *, slug, title, minutes, cancel_emails=-1, keen_check=1, max_guests=5, quorum=0):
     pid = uuid.uuid4().hex
     with _conn() as c:
-        c.execute("""INSERT INTO user_pages (id, user_id, slug, title, minutes, active, cancel_emails, created_at)
-                     VALUES (?,?,?,?,?,1,?,?)""", (pid, uid, slug, title, int(minutes), int(cancel_emails), _now()))
+        c.execute("""INSERT INTO user_pages (id, user_id, slug, title, minutes, active, cancel_emails,
+                     keen_check, max_guests, quorum, created_at)
+                     VALUES (?,?,?,?,?,1,?,?,?,?,?)""",
+                  (pid, uid, slug, title, int(minutes), int(cancel_emails), int(keen_check),
+                   int(max_guests), int(quorum), _now()))
     return pid
 
 
-def set_page_cancel_emails(uid, pid, value):
+def update_page(uid, pid, **fields):
+    fields = {k: int(v) for k, v in fields.items() if k in PAGE_FIELDS}
+    if not fields:
+        return
     with _conn() as c:
-        c.execute("UPDATE user_pages SET cancel_emails=? WHERE id=? AND user_id=?", (int(value), pid, uid))
+        c.execute(f"UPDATE user_pages SET {', '.join(k + '=?' for k in fields)} WHERE id=? AND user_id=?",
+                  (*fields.values(), pid, uid))
+
+
+def set_page_cancel_emails(uid, pid, value):
+    update_page(uid, pid, cancel_emails=value)
+
+
+def set_dropped(participant_id):
+    with _conn() as c:
+        c.execute("UPDATE participants SET dropped=1 WHERE id=?", (participant_id,))
 
 
 def list_pages(uid, active_only=True):

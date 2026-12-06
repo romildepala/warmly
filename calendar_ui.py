@@ -50,6 +50,9 @@ h2{font-size:17px;margin:0 0 20px;font-weight:600}
 .meta li.when{color:var(--ink);font-weight:500}
 .meta li.when svg{color:var(--accent)}
 .keen{margin-top:auto;background:var(--note);border-radius:12px;padding:14px 16px;font-size:13px;line-height:1.5;color:var(--note-ink)}
+.guests{margin-top:14px}.guests summary{cursor:pointer;font-size:14px;font-weight:600;color:var(--accent-ink,#0f6e56)}
+.guests textarea{width:100%;box-sizing:border-box;border:1px solid var(--field);border-radius:10px;padding:10px 12px;font:inherit;font-size:15px;margin-top:6px}
+.manage{margin-top:8px}.manage summary{cursor:pointer;font-size:13px;color:var(--muted)}.manage .acts{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
 .keen b{display:block;color:var(--accent-ink);font-weight:600;margin-bottom:4px}
 svg{width:20px;height:20px;flex:0 0 20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .lens{display:flex;gap:8px;flex-wrap:wrap}
@@ -246,8 +249,13 @@ def page(title: str, body: str, *, script: str = "", look=None) -> str:
             + "</body></html>")
 
 
+KEEN_DEFAULT = ("<b>Only if you&rsquo;re both keen</b>After booking, you each answer privately. "
+                "If either of you says no, it quietly cancels for both.")
+
+
 def info_panel(owner: str, intro: str, length: int, zone: str, extra: str = "", lengths_html: str = "",
-               title: str = "") -> str:
+               title: str = "", keen_note=None) -> str:
+    note = KEEN_DEFAULT if keen_note is None else keen_note
     initial = esc((owner or "?")[:1].upper())
     return (f"<aside class=info><div class=avatar>{initial}</div>"
             f"<div class=owner>{esc(owner)}{(' · ' + esc(intro)) if intro else ''}</div>"
@@ -258,12 +266,11 @@ def info_panel(owner: str, intro: str, length: int, zone: str, extra: str = "", 
             f"<li>{ICON['video']}Video call, or a place you choose</li>"
             f"<li>{ICON['globe']}{esc(zone)}</li>"
             "</ul>" + lengths_html
-            + "<div class=keen><b>Only if you&rsquo;re both keen</b>After booking, you each answer privately. "
-              "If either of you says no, it quietly cancels for both.</div></aside>")
+            + (f"<div class=keen>{note}</div>" if note else "") + "</aside>")
 
 
 def pick_page(*, base: str, owner: str, intro: str, zone: str, lengths: list, length: int,
-              slots_by_day: dict, title: str = "", look=None) -> str:
+              slots_by_day: dict, title: str = "", look=None, keen_note=None) -> str:
     q = look_query(look)
     lens = ""
     if len(lengths) > 1:
@@ -273,7 +280,7 @@ def pick_page(*, base: str, owner: str, intro: str, zone: str, lengths: list, le
     data = json.dumps(slots_by_day).replace("</", "<\\/")
     body = (
         "<div class=shell><div style='width:100%;max-width:1040px'><div class=card>"
-        + info_panel(owner, intro, length, zone, lengths_html=lens, title=title)
+        + info_panel(owner, intro, length, zone, lengths_html=lens, title=title, keen_note=keen_note)
         + "<section class=main><div class=pickwrap>"
         "<div class=cal><div class=calhead><span id=month></span><div class=navs>"
         f"<button class=nav id=prev aria-label='Previous month'>{ICON['left']}</button>"
@@ -286,14 +293,19 @@ def pick_page(*, base: str, owner: str, intro: str, zone: str, lengths: list, le
 
 
 def form_page(*, base: str, owner: str, intro: str, zone: str, length: int, start: str, when: str,
-              title: str = "", look=None) -> str:
+              title: str = "", look=None, keen_note=None, max_guests: int = 0) -> str:
     q = look_query(look)
     extra = f"<li class=when>{ICON['cal']}{esc(when)}</li>"
+    guests = ("<details class=guests><summary>+ Add guests</summary>"
+              f"<label for=g>Their emails <span style='font-weight:400;color:var(--muted)'>(up to {max_guests}, "
+              "separated by commas)</span></label>"
+              "<textarea id=g name=guests rows=2 autocomplete=off placeholder='alex@example.com, sam@example.com'></textarea>"
+              "</details>" if max_guests else "")
     about = (f"<input type=hidden name=title value='{esc(title)}'>" if title else
              "<label for=t>What's it about?</label><input id=t name=title placeholder='Intro call' required>")
     body = (
         "<div class=shell><div style='width:100%;max-width:1040px'><div class=card>"
-        + info_panel(owner, intro, length, zone, extra=extra, title=title)
+        + info_panel(owner, intro, length, zone, extra=extra, title=title, keen_note=keen_note)
         + f"<section class=main><a class=back href='{esc(base)}?len={length}{q}'>{ICON['back']}Pick another time</a>"
         "<h2>Your details</h2>"
         f"<form method=post action='{esc(base)}'>"
@@ -308,9 +320,11 @@ def form_page(*, base: str, owner: str, intro: str, zone: str, length: int, star
         "<label><input type=radio name=where_type value=freetext>Phone / other</label></div>"
         "<div id=wherebox style='display:none'><label id=wherelabel for=w>Where should we meet?</label>"
         "<input id=w name=where_text></div>"
+        + guests +
         "<button class=btn type=submit id=go>Schedule meeting</button>"
-        "<p class=note>You'll both get a calendar invite and a private "
-        "&ldquo;Still keen?&rdquo; link. Nobody sees the other&rsquo;s answer.</p>"
+        + ("<p class=note>Everyone gets a calendar invite.</p>" if keen_note == "" else
+           "<p class=note>Everyone gets a calendar invite and a private "
+           "&ldquo;Still keen?&rdquo; link. Nobody sees anyone else&rsquo;s answer.</p>") +
         "</form></section></div>" + FOOT + "</div></div>")
     return page("Your details", body, script=WHERE_JS, look=look)
 
@@ -663,6 +677,7 @@ document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>{
 
 
 def portal_page(*, action: str, base_url: str, pages: dict, links: list, upcoming: list, made: str,
+                manage_upcoming: bool = False,
                 error: str = "", notice: str = "", defaults=None, page_path=None, nav: str = "",
                 standing_title: str = "Your standing links", extra_side: str = "",
                 standing_pages=None, heading: str = "Your booking links", after_heading: str = "",
@@ -751,9 +766,16 @@ def portal_page(*, action: str, base_url: str, pages: dict, links: list, upcomin
     up = []
     for m in upcoming:
         cls = "wait" if m["status"] != "On" else "on"
+        acts = ""
+        if manage_upcoming and m.get("id"):
+            acts = ("<details class=manage><summary>Cancel or move</summary><div class=acts>"
+                    f"<form method=post action='/app/meetings/{esc(m['id'])}/cancel' style='margin:0'>"
+                    "<input type=hidden name=move value=1><button class=sbtn>Ask for a new time</button></form>"
+                    f"<form method=post action='/app/meetings/{esc(m['id'])}/cancel' style='margin:0'>"
+                    "<button class=sbtn>Cancel it</button></form></div></details>")
         up.append(f"<div class=item><div class=row><span class=who>{esc(m['who'])}</span>"
                   f"<span class='tagp {cls}'>{esc(m['status'])}</span></div>"
-                  f"<div class=sub>{esc(m['title'])}<br>{esc(m['when'])}</div></div>")
+                  f"<div class=sub>{esc(m['title'])}<br>{esc(m['when'])}</div>{acts}</div>")
     side = ("<div class=side>"
             "<section><h3>Coming up</h3>" + ("".join(up) or "<p class=note>Nothing booked yet.</p>") + "</section>"
             "<section><h3>Links you've made</h3>" + ("".join(mine) or "<p class=note>None yet.</p>") + "</section>"

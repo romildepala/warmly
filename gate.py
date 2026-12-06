@@ -29,3 +29,14 @@ def evaluate(votes: Iterable[Optional[str]]) -> str:
     if YES in eff:
         return KEEP            # someone keen, nobody objected
     return CANCEL              # everyone merely "don't mind"
+
+
+def evaluate_group(votes: Iterable[Optional[str]], quorum: int = 0) -> str:
+    """quorum 0: the classic rule above (any No cancels).
+    quorum N: goes ahead while at least N people are still in (anyone who hasn't said No)
+    and at least one of them is keen. A No just takes that one person out."""
+    votes = list(votes)
+    if not quorum:
+        return evaluate(votes)
+    still_in = [effective(v) for v in votes if effective(v) != NO]
+    return KEEP if len(still_in) >= quorum and YES in still_in else CANCEL
