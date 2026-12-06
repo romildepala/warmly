@@ -196,5 +196,7 @@ home = ann.get("/app").text
 check(all(h in home for h in ("/annlee", "/harbour", "/annlee/intro", "/harbour/review", "Add a booking page")),
       "Home shows every page's link and its own meeting types together")
 check("/ann-coach" not in home, "removed pages aren't listed")
+check("Your meeting types" not in home and home.count("Website code") >= 3,
+      "Home doesn't repeat one page's types in a side box; each type has its website code")
 
 print("\nALL PAGE CHECKS PASSED")

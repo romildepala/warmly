@@ -579,7 +579,9 @@ def register(app, ctx):
             types = "".join(
                 f"<div class=hp-type><span><b>{esc(t['title'])}</b> · {t['minutes']} min"
                 f"<i>/{esc(prof['handle'])}/{esc(t['slug'])}</i></span>"
-                f"<button type=button class=sbtn data-copy='{esc(url + '/' + t['slug'])}'>Copy</button></div>"
+                f"<span class=hp-acts><button type=button class=sbtn data-copy='{esc(url + '/' + t['slug'])}'>Copy</button>"
+                f"<button type=button class=sbtn data-copy='{esc(ui.embed_code(base_url(), '/' + prof['handle'] + '/' + t['slug']))}'>"
+                "Website code</button></span></div>"
                 for t in store.list_pages(user["id"], profile_id=prof["id"]))
             state = "" if live else (f"<div class=hp-wait>Not live yet: press the confirm link we emailed to "
                                      f"{esc(prof['email'])}, or <a href='/app/pages'>resend it</a>.</div>")
@@ -601,6 +603,7 @@ def register(app, ctx):
                 ".hp-wait{margin-top:10px;font-size:14px;background:var(--note);color:var(--note-ink);border-radius:10px;padding:8px 12px}"
                 ".hp-types{margin-top:14px;border-top:1px solid var(--line);padding-top:6px;display:grid}"
                 ".hp-type{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;font-size:14px}"
+                ".hp-acts{display:flex;gap:6px;flex-shrink:0}.hp-type .sbtn{height:34px;padding:0 12px;font-size:13px}"
                 ".hp-type i{display:block;font-style:normal;color:var(--muted);font-size:12px}"
                 ".hp-edit{font-size:13px;color:var(--accent-ink);font-weight:600;margin-top:6px}"
                 ".hp-add{justify-self:start;font-weight:600;color:var(--accent-ink);text-decoration:none;"
@@ -929,7 +932,7 @@ def register(app, ctx):
                                                   "moved": "Done. They've been sent a link to pick a new time."}.get(notice, ""),
             manage_upcoming=True,
             defaults=store.get_settings(f"u:{u['id']}:"), page_path=lambda sl: f"/{cur['handle']}/{sl}",
-            standing_pages=user_pages_map(u, cur), standing_title="Your meeting types",
+            standing_pages=user_pages_map(u, cur), standing_title="",
             heading=greeting(u, zone), nav=nav_html(u, "/app", cur), after_heading=all_pages_block(u), subtitle="")
         return HTMLResponse(html_)
 

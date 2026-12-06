@@ -576,6 +576,7 @@ h2.sect{font-size:20px;font-weight:600;letter-spacing:-.01em;margin:8px 0 16px}
 .copyrow code{flex:1;min-width:220px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:11px 12px;font-size:13px;overflow-x:auto;white-space:nowrap}
 .sbtn{height:42px;padding:0 16px;border-radius:10px;border:1px solid var(--field);background:#fff;font:inherit;font-size:14px;font-weight:500;cursor:pointer;color:var(--ink)}
 .sbtn:hover{border-color:var(--ink)}
+a.sbtn{display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
 .sbtn.go{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
 .side h3{font-size:15px;margin:0 0 12px;font-weight:600}
 .side h3+.item,.side .item+.item{margin-top:10px}
@@ -784,8 +785,8 @@ def portal_page(*, action: str, base_url: str, pages: dict, links: list, upcomin
     side = ("<div class=side>"
             "<section><h3>Coming up</h3>" + ("".join(up) or "<p class=note>Nothing booked yet.</p>") + "</section>"
             "<section><h3>Links you've made</h3>" + ("".join(mine) or "<p class=note>None yet.</p>") + "</section>"
-            f"<section><h3>{esc(standing_title)}</h3>" + ("".join(std) or "<p class=note>None yet.</p>")
-            + "</section>" + extra_side + "</div>")
+            + ((f"<section><h3>{esc(standing_title)}</h3>" + ("".join(std) or "<p class=note>None yet.</p>")
+                + "</section>") if standing_title else "") + extra_side + "</div>")
     import design
     body = (f"<style>{PORTAL_CSS}{APP_CSS}{design.DS_CSS}</style><div class=shell><div class=portal>{nav}"
             f"<div class=ptop><div><h1>{esc(heading)}</h1>"
