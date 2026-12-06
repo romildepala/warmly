@@ -577,6 +577,14 @@ def set_page_cancel_emails(uid, pid, value):
     update_page(uid, pid, cancel_emails=value)
 
 
+def move_meeting(mid, start_at, end_at):
+    """New time for the same meeting: calendars update (sequence + 1) and everyone answers afresh."""
+    with _conn() as c:
+        c.execute("""UPDATE meetings SET start_at=?, end_at=?, sequence=sequence+1, reminded_24h=0, reminded_2h=0
+                     WHERE id=?""", (start_at, end_at, mid))
+        c.execute("UPDATE participants SET vote=NULL, last_voted_at=NULL WHERE meeting_id=? AND dropped=0", (mid,))
+
+
 def set_dropped(participant_id):
     with _conn() as c:
         c.execute("UPDATE participants SET dropped=1 WHERE id=?", (participant_id,))

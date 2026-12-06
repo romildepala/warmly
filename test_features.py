@@ -65,7 +65,8 @@ def token(m, email):
 # --- the group rule
 check(gate.evaluate_group(["no", None, None], 2) == gate.KEEP, "quorum 2 of 3: one no, still on")
 check(gate.evaluate_group(["no", "no", None], 2) == gate.CANCEL, "quorum 2 of 3: two noes, off")
-check(gate.evaluate_group(["dont_mind", "dont_mind", "no"], 2) == gate.CANCEL, "quorum: someone must be keen")
+check(gate.evaluate_group(["dont_mind", "dont_mind", "no"], 2) == gate.CANCEL, "quorum: don't mind doesn't count as yes")
+check(gate.evaluate_group(["yes", None, "dont_mind"], 2) == gate.KEEP, "quorum: two yeses (silence counts) is enough")
 check(gate.evaluate_group(["no", None], 0) == gate.CANCEL, "no quorum: any no cancels (as before)")
 
 # --- normal booking (no keen check)
@@ -113,17 +114,17 @@ check(r.status_code == 400, "a bad guest email is refused")
 host.post(f"/app/types/{intro['id']}/options", data={"keen_check": "1", "max_guests": "5", "quorum": "3",
                                                       "cancel_emails": "-1"})
 pages = {p["slug"]: p for p in store.list_pages(u["id"])}
-check("at least 3 of you are in" in guest.get("/kim/intro").text, "booking page explains the group rule")
+check("at least 3 say yes" in guest.get("/kim/intro").text, "booking page explains the group rule")
 r, m = book("intro", "Bo", "bo@example.com", guests="cy@example.com\ndee@example.com, BO@example.com")
 emails = sorted(p["email"] for p in store.get_participants(m["id"]))
 check(emails == ["bo@example.com", "cy@example.com", "dee@example.com", "kim@example.com"],
       f"guests added, duplicates of the booker dropped: {emails}")
 check(len(emailer.OUTBOX) == 4 and all("still keen" in x["subject"] for x in emailer.OUTBOX),
       "all four get the 'still keen?' email")
-check("at least 3 of you are in" in (emailer.OUTBOX[0]["body"]), "the email explains the group rule")
+check("at least 3 of 4 say yes" in (emailer.OUTBOX[0]["body"]), "the email explains the group rule")
 emailer.OUTBOX.clear()
 guest.post(f"/v/{token(m, 'cy@example.com')}", data={"choice": "no"})
-check(store.get_meeting(m["id"])["status"] == "held", "one no with 3 still in: it's still on")
+check(store.get_meeting(m["id"])["status"] == "held", "one no, 3 still saying yes: it's still on")
 check([x["to"] for x in emailer.OUTBOX] == ["cy@example.com"] and emailer.OUTBOX[0]["subject"].startswith("Removed:"),
       "only the person who said no is told, and it's out of their calendar")
 guest.post(f"/v/{token(m, 'cy@example.com')}", data={"choice": "yes"})
@@ -131,7 +132,7 @@ check(int(next(p for p in store.get_participants(m["id"]) if p["email"] == "cy@e
       "once out, they stay out")
 emailer.OUTBOX.clear()
 guest.post(f"/v/{token(m, 'dee@example.com')}", data={"choice": "no"})
-check(store.get_meeting(m["id"])["status"] == "cancelled", "a second no drops it below 3: cancelled")
+check(store.get_meeting(m["id"])["status"] == "cancelled", "a second no leaves only 2 yeses: cancelled")
 check(sorted(x["to"] for x in emailer.OUTBOX) == ["bo@example.com", "dee@example.com", "kim@example.com"] and
       all("everyone gets" in (x.get("body_html") or x.get("html") or "everyone gets") for x in emailer.OUTBOX),
       "the people still in get the same 'this one's off' email")
@@ -207,4 +208,37 @@ check(store.get_user(u["id"])["holidays"] == "US", "unknown country ignored")
 host.post("/app/settings", data=SETTINGS)
 uu = store.get_user(u["id"])
 check(uu["nudges"] == "24,2" and int(uu["daily_max"]) == 0, "saving hours keeps reminders and limit")
+# --- "don't mind" offers the booker a reschedule
+host.post(f"/app/types/{intro['id']}/options", data={"keen_check": "1", "max_guests": "5", "quorum": "0",
+                                                      "cancel_emails": "1"})
+r, m = book("intro", "Hal", "hal@example.com")
+check("/reschedule" not in guest.get(f"/v/{token(m, 'hal@example.com')}").text, "no reschedule offer before answering")
+guest.post(f"/v/{token(m, 'hal@example.com')}", data={"choice": "dont_mind"})
+page = guest.get(f"/v/{token(m, 'hal@example.com')}?saved=dont_mind").text
+check("/reschedule" in page, "booker who says don't mind is offered a different time")
+check("/reschedule" not in guest.get(f"/v/{token(m, 'kim@example.com')}?choice=dont_mind").text,
+      "the host isn't offered it")
+hal_tok = token(m, 'hal@example.com')
+r = guest.get(f"/v/{hal_tok}/reschedule", follow_redirects=False)
+check(r.headers["location"] == f"/kim/intro?move={hal_tok}", "pick another time goes to the booking page, carrying the meeting")
+pick = guest.get(r.headers["location"]).text
+new_start = re.findall(r"start=([0-9T:\-]+Z)&len=30&move=", pick)
+check(new_start, "the times on that page keep the move along")
+conf = guest.get(f"/kim/intro/slot?start={new_start[-1]}&len=30&move={hal_tok}").text
+check("Move to this time?" in conf and "Your name" not in conf, "no form to fill in again, just confirm the new time")
+old_start = m["start_at"]
+emailer.OUTBOX.clear()
+r = guest.post("/kim/intro", data={"start": new_start[-1], "length": "30", "name": "Hal", "email": "hal@example.com",
+                                   "move": hal_tok})
+m2 = store.get_meeting(m["id"])
+check("Moved to a new time" in r.text and m2["status"] == "held" and m2["start_at"] != old_start
+      and int(m2["sequence"]) == int(m["sequence"]) + 1, "same meeting, new time, calendars updated")
+check(sorted(x["to"] for x in emailer.OUTBOX) == ["hal@example.com", "kim@example.com"]
+      and all(x["subject"].startswith("Moved: ") for x in emailer.OUTBOX), "both get the new time with a fresh 'still keen?'")
+check(all(p["vote"] is None for p in store.get_participants(m["id"])), "answers start afresh")
+check(not any("said" in x["body"].lower() or "don't mind" in x["subject"].lower() for x in emailer.OUTBOX),
+      "nobody is told the booker said don't mind")
+r = guest.get(f"/kim/intro?move={token(m, 'kim@example.com')}")
+check("&move=" not in r.text, "only the booker can move it")
+
 print("\nALL FEATURE CHECKS PASSED")

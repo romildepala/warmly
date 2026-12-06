@@ -621,9 +621,20 @@ def vote_page(token: str, choice: str = "", saved: str = ""):
         return (f"<form method=post action='/v/{token}'><input type=hidden name=choice value='{val}'>"
                 f"<button class='{cls}'>{label}</button></form>")
 
-    inner = (f"{banner}<p class=ds-eyebrow>{title}</p><h1 style='font-size:34px'>Still keen to meet?</h1>"
+    people = len([x for x in store.get_participants(m["id"]) if not int(_mget(x, "dropped", 0))])
+    eyebrow = title + (f" &middot; {people} people" if people > 2 else "")
+    resched = ""
+    if (current == "dont_mind" and p["role"] == "initiator" and _mget(m, "book_path", "")):
+        resched = ("<div class=ds-resched><b>Would another time suit you better?</b>"
+                   "<span>Move it to another free time. They just see the new time.</span>"
+                   f"<a class='ds-btn ghost' href='/v/{token}/reschedule'>Pick another time</a></div>"
+                   "<style>.ds-resched{margin-top:16px;padding:16px;border:1px solid var(--field,#ddd);border-radius:14px;"
+                   "text-align:left;display:grid;gap:6px}.ds-resched span{color:var(--muted,#666);font-size:14px}"
+                   ".ds-resched form{margin-top:6px}</style>")
+    inner = (f"{banner}<p class=ds-eyebrow>{eyebrow}</p><h1 style='font-size:34px'>Still keen to meet?</h1>"
              f"<p class=lede>{sub}{map_link}</p>"
              f"<div class=ds-vote>{opt('yes', 'Yes')}{opt('dont_mind', 'Don&rsquo;t mind')}{opt('no', 'No')}</div>"
+             f"{resched}"
              f"<div class=ds-private>{design.LOCK}<span>Your answer is private. "
              + ("The other person only sees" if len(store.get_participants(m["id"])) <= 2 else "The others only see")
              + " whether it&rsquo;s on.</span></div>"
@@ -635,8 +646,8 @@ def group_rule_text(m):
     n = len([x for x in store.get_participants(m["id"]) if not int(_mget(x, "dropped", 0))])
     q = int(_mget(m, "quorum", 0))
     if q:
-        return (f"No reply counts as yes. It goes ahead while at least {q} of you are in. "
-                "If you say no, you just step out.")
+        return (f"No reply counts as yes. Goes ahead if at least {q} of {n} say yes. "
+                "Nobody sees who said what.")
     if n > 2:
         return "No reply counts as yes. If anyone says no, it quietly cancels for everyone."
     return "No reply counts as yes. If either of you says no, it quietly cancels for both."
@@ -653,6 +664,18 @@ def cast_vote(token: str, choice: str = Form(...)):
         store.set_vote(p["id"], choice)
         apply_gate(m["id"])
     return RedirectResponse(f"/v/{token}?saved={choice}", status_code=303)
+
+
+@app.get("/v/{token}/reschedule")
+def reschedule(token: str):
+    """The booker would rather move it: back to the booking page, carrying the meeting along."""
+    m, p = store.get_by_token(token)
+    if not m:
+        return _not_found_page()
+    book = _mget(m, "book_path", "")
+    if p["role"] == "initiator" and book and m["status"] != "cancelled":
+        return RedirectResponse(f"{book}?move={token}", status_code=303)
+    return RedirectResponse(f"/v/{token}", status_code=303)
 
 
 # ---------- engine ----------

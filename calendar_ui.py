@@ -220,6 +220,8 @@ def look_query(look) -> str:
         q += "&embed=1"
     if look.get("theme"):
         q += "&theme=" + look["theme"]
+    if look.get("move"):
+        q += "&move=" + look["move"]
     return q
 
 
@@ -230,6 +232,8 @@ def look_inputs(look) -> str:
         out += "<input type=hidden name=embed value=1>"
     if look.get("theme"):
         out += f"<input type=hidden name=theme value='{esc(look['theme'])}'>"
+    if look.get("move"):
+        out += f"<input type=hidden name=move value='{esc(look['move'])}'>"
     return out
 
 

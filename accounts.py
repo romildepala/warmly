@@ -276,6 +276,13 @@ def holiday_row(user, icon=""):
               "<form method=post action='/app/calendars/holidays' style='margin:0'><input type=hidden name=holidays value=auto>"
               "<button class=sbtn>Turn on</button></form>")
     name = HOLIDAY_COUNTRIES.get(code, "") if code else "Not blocking any days"
+    if code:
+        today = datetime.now(ZoneInfo(user["timezone"] or "Europe/London")).date()
+        upcoming = sorted(d for y in (today.year, today.year + 1) for d in holidays_for(code, y) if d >= today)[:2]
+        if upcoming:
+            name += " · Next: " + ", ".join(f"{d:%a} {d.day} {d:%b}" for d in upcoming)
+        if cur == "auto":
+            name += " · added from your time zone"
     return ("<div class=calrow><span class='ic l'>" + icon + "</span>"
             f"<div class=tx><b>Bank holidays</b><span>{html.escape(name)}</span>"
             "<details class=hol><summary>Change country</summary>"
@@ -859,23 +866,27 @@ def register(app, ctx):
                 return (f"<select name={name} id={name}{esc(pid)}>" + "".join(
                     f"<option value={v}{' selected' if v == cur else ''}>{esc(t)}</option>" for v, t in options)
                     + "</select>")
-            ce_opts = [(-1, f"Same as my default ({'email' if cancel_emails_on(u) else 'calendar only'})"),
-                       (1, "Email everyone"), (0, "Calendar only, no email")]
+            ce_opts = [(1, "On: email everyone it’s off"), (0, "Off: just take it out of calendars")]
+            pv = 1 if cancel_emails_on(u, p) else 0
             summary = ("Only if keen" if keen else "Normal booking") + (
+                (" · email if it’s off" if pv else " · no email if it’s off") if keen else "") + (
                 f" · up to {mg} guest{'s' if mg != 1 else ''}" if mg else " · no guests") + (
                 f" · goes ahead with {qv}+ people" if keen and qv else "")
             ce_form = (f"<details class=opts><summary>{esc(summary)}</summary>"
-                       f"<form method=post action='/app/types/{esc(p['id'])}/options' class=optform>"
-                       f"<label for=keen_check{esc(p['id'])}>How it works</label>"
-                       + sel("keen_check", [(1, "Only if keen: everyone answers privately"),
-                                            (0, "Normal booking: no keen check")], keen)
+                       f"<form method=post action='/app/types/{esc(p['id'])}/options' class='optform{' normal' if not keen else ''}'>"
+                       f"<label for=keen_check{esc(p['id'])}>How it books</label>"
+                       + sel("keen_check", [(1, "Only if you’re both keen (default)"),
+                                            (0, "Normal booking: booked means booked")], keen).replace(
+                           "<select ", "<select onchange=\"this.form.classList.toggle('normal',this.value=='0')\" ", 1)
                        + f"<label for=max_guests{esc(p['id'])}>Guests the booker can add</label>"
                        + sel("max_guests", [(0, "None")] + [(n, f"Up to {n}") for n in (1, 2, 3, 5, 10)], mg)
-                       + f"<label for=quorum{esc(p['id'])}>With guests, it goes ahead if</label>"
-                       + sel("quorum", [(0, "Everyone is in (any no cancels it)")]
-                             + [(n, f"At least {n} people are in") for n in range(2, 11)], qv)
-                       + f"<label for=cancel_emails{esc(p['id'])}>If it&rsquo;s called off</label>"
-                       + sel("cancel_emails", ce_opts, pv)
+                       + "<div class=keenonly>"
+                       + f"<label for=quorum{esc(p['id'])}>Goes ahead when</label>"
+                       + sel("quorum", [(0, "Everyone’s keen (any no cancels it)")]
+                             + [(n, f"At least {n} say yes") for n in range(2, 11)], qv)
+                       + f"<label for=cancel_emails{esc(p['id'])}>Email everyone when it&rsquo;s off</label>"
+                       + sel("cancel_emails", ce_opts, pv) + "</div>"
+                       + "<p class='note normalnote'>Normal booking: these only apply to the keen check.</p>"
                        + "<button class=sbtn>Save</button></form></details>")
             rows.append(f"<div class=listrow><div><b>{esc(p['title'])}</b> · {p['minutes']} min"
                         f"<div class=sub>{esc(path)}</div>{ce_form}</div><div class=acts style='display:flex;gap:6px'>"
@@ -903,7 +914,9 @@ def register(app, ctx):
                  + "<button class=btn type=submit>Add</button></form>"
                  "<style>.opts{margin-top:8px}.opts summary{cursor:pointer;font-size:13px;color:var(--muted)}"
                  ".optform{display:grid;gap:6px;margin-top:10px;max-width:420px}.optform label{font-size:13px;font-weight:600;margin:4px 0 0}"
-                 ".optform select{height:38px;padding:0 10px;font-size:14px}.optform .sbtn{justify-self:start;margin-top:6px}</style>")
+                 ".optform select{height:38px;padding:0 10px;font-size:14px}.optform .sbtn{justify-self:start;margin-top:6px}"
+                 ".keenonly{display:grid;gap:6px}.optform.normal .keenonly{opacity:.45;pointer-events:none}"
+                 ".normalnote{display:none;margin:0}.optform.normal .normalnote{display:block}</style>")
         return app_page(u, "/app/types", "Meeting types", inner, error=error)
 
     @app.post("/app/types")
@@ -1217,26 +1230,26 @@ def register(app, ctx):
         return HTMLResponse(ui.page(f"Book {name}", body, look=look))
 
     @app.get("/{handle}/{slug}", response_class=HTMLResponse)
-    def user_pick(handle: str, slug: str, len: int = 0, embed: str = "", theme: str = ""):
+    def user_pick(handle: str, slug: str, len: int = 0, embed: str = "", theme: str = "", move: str = ""):
         if handle.lower() in RESERVED:
             return ctx["closed_page"]()
-        return ctx["show_pick"]("user", (handle.lower(), slug.lower()), len, embed, theme)
+        return ctx["show_pick"]("user", (handle.lower(), slug.lower()), len, embed, theme, move=move)
 
     @app.get("/{handle}/{slug}/slot", response_class=HTMLResponse)
-    def user_form(handle: str, slug: str, start: str, len: int = 30, embed: str = "", theme: str = ""):
+    def user_form(handle: str, slug: str, start: str, len: int = 30, embed: str = "", theme: str = "", move: str = ""):
         if handle.lower() in RESERVED:
             return ctx["closed_page"]()
-        return ctx["show_form"]("user", (handle.lower(), slug.lower()), start, len, embed, theme)
+        return ctx["show_form"]("user", (handle.lower(), slug.lower()), start, len, embed, theme, move=move)
 
     @app.post("/{handle}/{slug}", response_class=HTMLResponse)
     def user_submit(request: Request, handle: str, slug: str, start: str = Form(...), length: int = Form(30),
                     name: str = Form(...), email: str = Form(...), title: str = Form(""),
                     where_type: str = Form("video"), where_text: str = Form(""),
-                    embed: str = Form(""), theme: str = Form(""), guests: str = Form("")):
+                    embed: str = Form(""), theme: str = Form(""), guests: str = Form(""), move: str = Form("")):
         if handle.lower() in RESERVED:
             return ctx["closed_page"]()
         r = ctx["do_submit"]("user", (handle.lower(), slug.lower()), request, start, length, name, email,
-                             title, where_type, where_text, embed, theme, guests=guests[:2000])
+                             title, where_type, where_text, embed, theme, guests=guests[:2000], move=move[:80])
         u = store.get_user_by_handle(handle.lower())
         if u:
             _busy_cache.pop(u["id"], None)

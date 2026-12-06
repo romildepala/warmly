@@ -130,7 +130,7 @@ def register(app, ctx: dict):
         send_still_keen(mid, names=names, zone=zone)
         return mid
 
-    def send_still_keen(mid, *, names, zone):
+    def send_still_keen(mid, *, names, zone, moved_from=""):
         """Calendar invite + 'Still keen to meet?' to both people."""
         m = store.get_meeting(mid)
         parts = store.get_participants(mid)
@@ -167,7 +167,8 @@ def register(app, ctx: dict):
                 except Exception as e:  # noqa: BLE001
                     print(f"[email] booking email for meeting {mid} failed: {e!r}"[:300], flush=True)
                 continue
-            text = (f"{m['title']} with {other}\n{when} ({zone})\n{where}\n\n"
+            text = ((f"Moved from {moved_from}.\n" if moved_from else "")
+                    + f"{m['title']} with {other}\n{when} ({zone})\n{where}\n\n"
                     f"Still keen to meet?\n"
                     f"  Yes         {base}?choice=yes\n"
                     f"  Don't mind  {base}?choice=dont_mind\n"
@@ -182,7 +183,9 @@ def register(app, ctx: dict):
             if can_html:
                 lnk = "color:#1D9E75;font-weight:600;text-decoration:none;margin-right:18px"
                 kwargs["body_html"] = design.email_html(
-                    heading="Still keen to meet?",
+                    heading="Moved to a new time" if moved_from else "Still keen to meet?",
+                    intro=(f"<s>{html.escape(moved_from)}</s> &rarr; <b style='color:#0f6e56'>{html.escape(when)}</b>. "
+                           "Still keen at the new time?") if moved_from else "",
                     details=(f"{m['title']} with {other}", [f"{when} ({zone})", where]),
                     buttons=[("Yes", f"{base}?choice=yes", "primary"),
                              ("Don\u2019t mind", f"{base}?choice=dont_mind", "ghost"),
@@ -191,7 +194,8 @@ def register(app, ctx: dict):
                          + html.escape(rule),
                     after="Calendar invite attached", preheader=f"{m['title']} with {other}, {when}")
             try:
-                sender.send(p["email"], f"{m['title']} with {other}: still keen to meet?", text, **kwargs)
+                sender.send(p["email"], (f"Moved: {m['title']} with {other}, still keen?" if moved_from else
+                                         f"{m['title']} with {other}: still keen to meet?"), text, **kwargs)
             except Exception as e:  # noqa: BLE001  a saved booking must never show an error page
                 print(f"[email] still-keen to meeting {mid} failed: {e!r}"[:300], flush=True)
 
@@ -395,9 +399,20 @@ def register(app, ctx: dict):
     # Add ?embed=1 to show it inside another website, and ?theme=mvrx for MVRX colours.
     THEMES = {"mvrx"}
 
-    def _look(booking, embed="", theme=""):
+    def _look(booking, embed="", theme="", move=""):
         th = theme if theme in THEMES else booking.get("theme", "")
-        return {"embed": embed == "1", "theme": th if th in THEMES else ""}
+        mv = move if re.fullmatch(r"[A-Za-z0-9_\-]{10,64}", move or "") else ""
+        return {"embed": embed == "1", "theme": th if th in THEMES else "", "move": mv}
+
+    def move_target(look, booking, base):
+        """The meeting being moved, when the booker came back from "pick another time"."""
+        if not look.get("move"):
+            return None, None
+        m, p = store.get_by_token(look["move"])
+        if (not m or p["role"] != "initiator" or m["status"] == "cancelled" or m.get("book_path") != base
+                or datetime.fromisoformat(m["start_at"]) <= datetime.utcnow()):
+            return None, None
+        return m, p
 
     def resolve(kind, key):
         """Returns (booking, settings, base_url, link) or None if closed.
@@ -425,12 +440,14 @@ def register(app, ctx: dict):
                                             "It may have been used already, or expired. "
                                             "Check the link you were sent.", look=look), status_code=404)
 
-    def show_pick(kind, key, length, embed, theme):
+    def show_pick(kind, key, length, embed, theme, move=""):
         r = resolve(kind, key)
         if not r:
             return closed_page(_look({}, embed, theme))
         booking, settings, base, _ = r
-        look = _look(booking, embed, theme)
+        look = _look(booking, embed, theme, move)
+        if look["move"] and not move_target(look, booking, base)[0]:
+            look["move"] = ""
         q = ui.look_query(look)
         lengths = booking.get("lengths", [30])
         length = length if length in lengths else lengths[0]
@@ -448,28 +465,64 @@ def register(app, ctx: dict):
             zone=str(zone), lengths=lengths, length=length, slots_by_day=by_day,
             title=booking.get("title", ""), look=look, keen_note=keen_note(booking)))
 
+    def do_move(m, p, t, length, booking, zone, look):
+        """The booker moves their own meeting to a new time: same meeting, same people,
+        fresh "still keen?" for everyone. The host just sees the new time."""
+        old_local = datetime.fromisoformat(m["start_at"]).replace(tzinfo=timezone.utc).astimezone(zone)
+        store.move_meeting(m["id"], t.replace(tzinfo=None).isoformat(),
+                           (t + timedelta(minutes=length)).replace(tzinfo=None).isoformat())
+        parts = [x for x in store.get_participants(m["id"]) if not x.get("dropped")]
+        owner = booking.get("owner_name", "me")
+        booker = m.get("initiator_name") or p["email"].split("@")[0]
+        n_guests = sum(1 for x in parts if x["role"] == "guest")
+        more = (f" and {n_guests} other" + ("s" if n_guests > 1 else "")) if n_guests else ""
+        names = {}
+        for x in parts:
+            names[x["email"]] = {"initiator": owner + more, "invitee": booker + more}.get(x["role"], f"{owner} and {booker}")
+        send_still_keen(m["id"], names=names, zone=zone, moved_from=f"{old_local:%a %d %b, %H:%M}")
+        local = t.astimezone(zone)
+        when = f"{local:%a %d %b %Y}, {local:%H:%M} to {local + timedelta(minutes=length):%H:%M}"
+        return HTMLResponse(ui.message_page(
+            "Moved", "Moved to a new time",
+            f"<s>{old_local:%a %d %b, %H:%M}</s> &rarr; <b>{html.escape(when)}</b>. "
+            "Everyone gets the updated invite and a fresh &ldquo;Still keen?&rdquo;.", ok=True, look=look))
+
     def keen_note(booking):
         """The rule shown on the booking pages ('' = normal booking, no keen step)."""
         if not booking.get("keen_check", True):
             return ""
         q = int(booking.get("quorum", 0) or 0)
         if q:
-            return (f"<b>Only if enough of you are keen</b>After booking, everyone answers privately. "
-                    f"It goes ahead while at least {q} of you are in.")
+            return (f"<b>Goes ahead if {q} are keen</b>After booking, everyone answers privately. "
+                    f"It happens if at least {q} say yes. Nobody sees who said what.")
         return None  # the standard two-person wording
 
-    def show_form(kind, key, start, length, embed, theme):
+    def show_form(kind, key, start, length, embed, theme, move=""):
         r = resolve(kind, key)
         if not r:
             return closed_page(_look({}, embed, theme))
         booking, settings, base, _ = r
-        look = _look(booking, embed, theme)
+        look = _look(booking, embed, theme, move)
         zone = ZoneInfo(settings.get("timezone", "Europe/London"))
         try:
             t = datetime.fromisoformat(start.replace("Z", "+00:00")).astimezone(zone)
         except ValueError:
             return closed_page(look)
         when = f"{t:%a %d %b %Y}, {t:%H:%M} to {t + timedelta(minutes=length):%H:%M}"
+        mm, mp = move_target(look, booking, base)
+        if mm:  # moving an existing meeting: no form, just confirm the new time
+            old = datetime.fromisoformat(mm["start_at"]).replace(tzinfo=timezone.utc).astimezone(zone)
+            confirm = (f"<form method=post action='{html.escape(base)}' style='margin-top:18px'>"
+                       f"<input type=hidden name=start value='{html.escape(start)}'>"
+                       f"<input type=hidden name=length value='{length}'>"
+                       f"<input type=hidden name=name value='{html.escape(mm.get('initiator_name') or 'Guest')}'>"
+                       f"<input type=hidden name=email value='{html.escape(mp['email'])}'>"
+                       + ui.look_inputs(look) + "<button class=btn type=submit>Move it to this time</button></form>")
+            return HTMLResponse(ui.message_page(
+                "Move", "Move to this time?",
+                f"<s>{old:%a %d %b, %H:%M}</s> &rarr; <b>{html.escape(when)}</b>",
+                summary=confirm, link=f"{base}?{ui.look_query(look).lstrip('&')}", link_text="Pick another time",
+                look=look))
         return HTMLResponse(ui.form_page(
             base=base, owner=booking.get("owner_name", "me"), intro=booking.get("intro", ""),
             zone=str(zone), length=length, start=start, when=when,
@@ -477,12 +530,12 @@ def register(app, ctx: dict):
             max_guests=int(booking.get("max_guests", 0) or 0)))
 
     def do_submit(kind, key, request, start, length, name, email, title, where_type, where_text,
-                  embed, theme, guests=""):
+                  embed, theme, guests="", move=""):
         r = resolve(kind, key)
         if not r:
             return closed_page(_look({}, embed, theme))
         booking, settings, base, link = r
-        look = _look(booking, embed, theme)
+        look = _look(booking, embed, theme, move)
         back = base + "?" + ui.look_query(look).lstrip("&")
         zone = ZoneInfo(settings.get("timezone", "Europe/London"))
         try:
@@ -503,6 +556,9 @@ def register(app, ctx: dict):
             return HTMLResponse(ui.message_page("Taken", "Sorry, that time just went",
                                                 "Someone booked it a moment ago.",
                                                 link=back, link_text="Pick another time", look=look))
+        mm, mp = move_target(look, booking, base)
+        if mm:
+            return do_move(mm, mp, t, length, booking, zone, look)
         max_g = int(booking.get("max_guests", 0) or 0)
         guest_list = []
         for g in re.split(r"[\s,;]+", guests or ""):
