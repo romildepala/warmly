@@ -143,12 +143,14 @@ class _FallbackSender:
     def __init__(self, first, backup):
         self.first, self.backup = first, backup
 
-    def send(self, *a, **kw):
+    # explicit signature: callers check for body_html before sending the designed email
+    def send(self, to, subject, body_text, body_html=None, ics=None, ics_method=None):
+        kw = dict(body_html=body_html, ics=ics, ics_method=ics_method)
         try:
-            return self.first.send(*a, **kw)
+            return self.first.send(to, subject, body_text, **kw)
         except Exception as e:  # noqa: BLE001
             print(f"[email] public sender failed, using owner sender: {e!r}"[:300], flush=True)
-            return self.backup.send(*a, **kw)
+            return self.backup.send(to, subject, body_text, **kw)
 
 
 if _public_sender is not None:

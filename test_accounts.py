@@ -103,6 +103,18 @@ try:
 finally:
     emailer.DevConsoleSender.send = _real_send
 check(r.status_code == 200 and "Booked" in r.text, "booking still confirms when email sending fails")
+
+# --- the hi@ sender (with fallback) must still accept the designed email
+import inspect as _inspect
+check("body_html" in _inspect.signature(webapp._FallbackSender.send).parameters,
+      "public sender passes the designed (HTML) email through")
+_got = {}
+class _Rec:
+    def send(self, to, subject, body_text, body_html=None, ics=None, ics_method=None):
+        _got["html"] = body_html
+_fb = webapp._FallbackSender(_Rec(), _Rec())
+_fb.send("a@example.com", "s", "t", body_html="<b>x</b>")
+check(_got.get("html") == "<b>x</b>", "designed email reaches the mailbox through the fallback sender")
 check("Ada" in c.get("/app").text, "Sam's portal shows the meeting")
 
 # --- Sam's own links
