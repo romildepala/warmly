@@ -42,3 +42,13 @@ Source: Paper file 01M8XSC2GQPX7J909MPVTPSTSM. Screenshots are 2x PNGs converted
 | F. Emails | E5. Reminder, 2 hours | Email: E5. Reminder, 2 hours | 600x603 | [jsx](f-emails/e5-reminder-2-hours.jsx) [png](f-emails/e5-reminder-2-hours.png) |
 | F. Emails | E6. Cancelled | Email: E6. Cancelled | 600x484 | [jsx](f-emails/e6-cancelled.jsx) [png](f-emails/e6-cancelled.png) |
 | F. Emails | E7. It's on | Email: E7. It's on | 600x558 | [jsx](f-emails/e7-it-s-on.jsx) [png](f-emails/e7-it-s-on.png) |
+
+## H. Pages per company (several booking pages on one account)
+Spec and rules: H-pages/SPEC.md
+- H1 Your pages: H-pages/h1-your-pages.png
+- H2 Add a page: H-pages/h2-add-a-page.png
+- H3 Confirm this email: H-pages/h3-confirm-this-email.png
+- H3b Confirm email (what arrives): H-pages/h3b-confirm-email-what-arrives.png
+- H4 Page switcher: H-pages/h4-page-switcher.png
+- H5 Meeting types for one page: H-pages/h5-meeting-types-for-one-page.png
+- H6 Public page /brightline: H-pages/h6-public-page-brightline.png
