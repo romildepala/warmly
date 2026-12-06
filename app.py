@@ -168,7 +168,7 @@ async def lifespan(app):
     def loop():
         while True:
             try:
-                n = sweep(SENDER, BASE_URL)
+                n = sweep(SENDER, BASE_URL, host_summary=send_guest_update)
                 if n:
                     print(f"[reminders] sent {n} nudge(s)")
             except Exception as exc:  # never let a sweep crash the thread
@@ -638,7 +638,9 @@ def vote_page(token: str, choice: str = "", saved: str = ""):
              f"<p class=lede>{sub}{map_link}</p>"
              f"<div class=ds-vote>{opt('yes', 'Yes')}{opt('dont_mind', 'Don&rsquo;t mind')}{opt('no', 'No')}</div>"
              f"{resched}"
-             f"<div class=ds-private>{design.LOCK}<span>Your answer is private. "
+             + (f"<p class=ds-tally style='margin-top:14px;font-size:14px;color:var(--muted,#666)'>"
+                f"{html.escape(tally_text(guest_tally(m['id'])))}</p>" if p["role"] == "invitee" and guest_tally(m["id"]) else "")
+             + f"<div class=ds-private>{design.LOCK}<span>Your answer is private. "
              + ("The other person only sees" if len(store.get_participants(m["id"])) <= 2 else "The others only see")
              + " whether it&rsquo;s on.</span></div>"
              f"{HOW_IT_WORKS}")
@@ -647,14 +649,9 @@ def vote_page(token: str, choice: str = "", saved: str = ""):
 
 def group_rule_text(m):
     n = len([x for x in store.get_participants(m["id"]) if not int(_mget(x, "dropped", 0))])
-    q = int(_mget(m, "quorum", 0))
-    if q:
-        return (f"No reply counts as yes. Goes ahead if at least {q} of {n} are still in. "
-                "A no from the host or the booker cancels it; a guest's no just takes them out. "
-                "Nobody sees who said what.")
     if n > 2:
-        return ("No reply counts as yes. If the host or the booker says no, it quietly cancels for everyone. "
-                "A guest's no just takes them out.")
+        return ("No reply counts as yes. The host and the booker decide: if either says no, it quietly cancels. "
+                "Guests answer too; the host sees totals, never who said what.")
     return "No reply counts as yes. If either of you says no, it quietly cancels for both."
 
 
@@ -700,20 +697,15 @@ def apply_gate(mid):
                     cancel_meeting(mid)
                     return
         return
-    quorum = int(_mget(m, "quorum", 0))
-    # The host and the booker are the meeting: a No from either ends it for everyone.
-    if any(p["vote"] == gate.NO and p["role"] != "guest" for p in parts):
+    # You and the booker decide, with the classic two-person rule. Guests answer too,
+    # but only you see their answers, as totals; a guest's No just takes that guest out.
+    if gate.evaluate([p["vote"] for p in parts if p["role"] != "guest"]) == gate.CANCEL:
         cancel_meeting(mid)
         return
-    # A guest's No only takes that guest out. Then the rule is checked on who's left.
-    leaving = [p for p in parts if p["role"] == "guest" and p["vote"] == gate.NO]
-    staying = [p["vote"] for p in parts if p not in leaving]
-    if gate.evaluate_group(staying, quorum) == gate.CANCEL:
-        cancel_meeting(mid)
-        return
-    for p in leaving:
-        store.set_dropped(p["id"])
-        send_removed(mid, p)
+    for p in parts:
+        if p["role"] == "guest" and p["vote"] == gate.NO:
+            store.set_dropped(p["id"])
+            send_removed(mid, p)
 
 
 def _invite_body(m, token):
@@ -855,6 +847,53 @@ def send_cancel(mid, *, by_host=False, move=False):
             print(f"[email] cancel for meeting {mid} failed: {e!r}"[:300], flush=True)
 
 
+def guest_tally(mid):
+    """Guests' answers as totals only (never who said what). None when there are no guests."""
+    guests = [p for p in store.get_participants(mid) if p["role"] == "guest"]
+    if not guests:
+        return None
+    c = {"yes": 0, "dont_mind": 0, "no": 0, "none": 0}
+    for p in guests:
+        c[p["vote"] if p["vote"] in gate.VALID else "none"] += 1
+    return c
+
+
+def tally_text(c):
+    if not c:
+        return ""
+    if sum(c.values()) == 1:  # a count of one would name them
+        return "Your guest can’t make it" if c["no"] else "Your guest is still coming"
+    bits = [f"{c['yes']} yes", f"{c['dont_mind']} don’t mind"]
+    if c["no"]:
+        bits.append(f"{c['no']} can’t make it")
+    if c["none"]:
+        bits.append(f"{c['none']} no reply yet")
+    return "Guests: " + " · ".join(bits)
+
+
+def send_guest_update(mid):
+    """The day before: tell the host how the guests feel, as totals (no names)."""
+    m = store.get_meeting(mid)
+    host = next((p for p in store.get_participants(mid) if p["role"] == "invitee"), None)
+    c = guest_tally(mid)
+    if not m or m["status"] == "cancelled" or not host or not c:
+        return
+    when, line = _when_label(m), tally_text(c)
+    base = f"{BASE_URL}/v/{host['token']}"
+    body = (f"{m['title']} ({when})\n{line}\n\nStill on unless you or the booker says no.\n"
+            f"Cancel it: {base}?choice=no\n")
+    body_html = design.email_html(
+        heading="It’s still on",
+        intro=html.escape(line) + ". You only see totals, never who said what.",
+        details=(m["title"], [when]),
+        buttons=[("Keep it", base, "primary"), ("Cancel it", f"{base}?choice=no", "ghost")],
+        note="If you do nothing, it stays on.")
+    try:
+        SENDER.for_meeting(m).send(host["email"], f"Guests: {m['title']}", body, body_html=body_html)
+    except Exception as e:  # noqa: BLE001
+        print(f"[email] guest update for meeting {mid} failed: {e!r}"[:300], flush=True)
+
+
 def send_removed(mid, p):
     """One person is out (they said No in a group, or a guest cancelled): take it out of just their calendar."""
     m = store.get_meeting(mid)
@@ -895,7 +934,7 @@ def run_reminders(request: Request):
     auth = request.headers.get("Authorization", "")
     if auth != f"Bearer {REMINDERS_SECRET}":
         return JSONResponse({"error": "unauthorized"}, status_code=403)
-    return {"sent": sweep(SENDER, BASE_URL)}
+    return {"sent": sweep(SENDER, BASE_URL, host_summary=send_guest_update)}
 
 
 # calendar merge + booking links (see calendar_web.py)

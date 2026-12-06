@@ -15,7 +15,9 @@ def _vote_buttons(base):
             ("No", f"{base}?choice=no", "ghost")]
 
 
-def sweep(sender, base_url, now=None) -> int:
+def sweep(sender, base_url, now=None, host_summary=None) -> int:
+    """host_summary(meeting_id): called once per meeting, at its first reminder, to send the
+    host the guests' totals."""
     now = now or datetime.utcnow()
     sent = 0
     for m in store.held_meetings():
@@ -33,8 +35,11 @@ def sweep(sender, base_url, now=None) -> int:
             continue
         # Claim before sending so overlapping sweeps / a restart mid-sweep
         # can't fire the same nudge twice (at-most-once).
+        first = not (m["reminded_24h"] or m["reminded_2h"])
         if not store.claim_reminder(m["id"], which):
             continue
+        if first and host_summary:
+            host_summary(m["id"])
         when = start.strftime("%a %d %b, %H:%M")
         time_only = start.strftime("%H:%M")
         title = m["title"]

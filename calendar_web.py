@@ -122,7 +122,7 @@ def register(app, ctx: dict):
             # the "at least N say yes" rule only applies to groups (3+ people), and N can't be more
             # than the people actually invited, or the meeting could never go ahead
             people = 2 + len(guests)
-            quorum = min(int(booking.get("quorum", 0) or 0), people) if people > 2 else 0
+            quorum = 0  # you and the booker decide; guests' answers go to the host as totals
             kw.update(guests=list(guests), keen_check=1 if booking.get("keen_check", True) else 0,
                       quorum=quorum, book_path=booking.get("book_path", ""),
                       nudges=booking.get("nudges", "24,2"))
@@ -497,7 +497,7 @@ def register(app, ctx: dict):
         """The rule shown on the booking pages ('' = normal booking, no keen step)."""
         if not booking.get("keen_check", True):
             return ""
-        q = int(booking.get("quorum", 0) or 0)
+        q = 0
         if q:
             return (f"<b>Goes ahead if {q} are keen</b>After booking, everyone answers privately. "
                     f"It happens if at least {q} are still in. Nobody sees who said what.")

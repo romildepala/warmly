@@ -769,7 +769,18 @@ def register(app, ctx):
             n_people = len(m["people"])
             if n_people > 2:
                 who = f"{who or other or 'Someone'} + {n_people - 2}"
-            upcoming.append({"id": m["id"], "who": who or other or "Someone", "title": m["title"],
+            gv = [x.get("vote") for x in m["people"] if x.get("role") == "guest"]
+            guests = ""
+            if len(gv) == 1:
+                guests = "Your guest can’t make it" if gv[0] == "no" else "Your guest is still coming"
+            elif gv:
+                bits = [f"{sum(v == 'yes' for v in gv)} yes", f"{sum(v == 'dont_mind' for v in gv)} don’t mind"]
+                if any(v == "no" for v in gv):
+                    bits.append(f"{sum(v == 'no' for v in gv)} can’t make it")
+                if any(v not in ("yes", "dont_mind", "no") for v in gv):
+                    bits.append(f"{sum(v not in ('yes', 'dont_mind', 'no') for v in gv)} no reply yet")
+                guests = "Guests: " + " · ".join(bits)
+            upcoming.append({"id": m["id"], "who": who or other or "Someone", "title": m["title"], "guests": guests,
                              "when": f"{start:%a %d %b} · {start:%H:%M} · {mins} min",
                              "status": "Waiting to confirm" if m["status"] == "pending" else "On"})
         links = []
@@ -881,9 +892,8 @@ def register(app, ctx):
                        + f"<label for=max_guests{esc(p['id'])}>Guests the booker can add</label>"
                        + sel("max_guests", [(0, "None")] + [(n, f"Up to {n}") for n in (1, 2, 3, 5, 10)], mg)
                        + "<div class=keenonly>"
-                       + f"<label for=quorum{esc(p['id'])}>Goes ahead when</label>"
-                       + sel("quorum", [(0, "You and the booker are keen")]
-                             + [(n, f"At least {n} keen") for n in range(2, 11)], qv)
+                       + "<p class=note>You and the booker decide. Guests answer too, and you see how many "
+                         "are keen as totals.</p>"
                        + f"<label for=cancel_emails{esc(p['id'])}>Email everyone when it&rsquo;s off</label>"
                        + sel("cancel_emails", ce_opts, pv) + "</div>"
                        + "<p class='note normalnote'>Normal booking: these only apply to the keen check.</p>"
@@ -946,7 +956,7 @@ def register(app, ctx):
         if redirect:
             return redirect
         store.update_page(u["id"], pid, keen_check=0 if keen_check == 0 else 1,
-                          max_guests=max(0, min(max_guests, 10)), quorum=max(0, min(quorum, 11)),
+                          max_guests=max(0, min(max_guests, 10)), quorum=0,
                           cancel_emails=cancel_emails if cancel_emails in (-1, 0, 1) else -1)
         return RedirectResponse("/app/types?notice=saved", status_code=303)
 

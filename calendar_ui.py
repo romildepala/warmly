@@ -779,7 +779,8 @@ def portal_page(*, action: str, base_url: str, pages: dict, links: list, upcomin
                     "<button class=sbtn>Cancel it</button></form></div></details>")
         up.append(f"<div class=item><div class=row><span class=who>{esc(m['who'])}</span>"
                   f"<span class='tagp {cls}'>{esc(m['status'])}</span></div>"
-                  f"<div class=sub>{esc(m['title'])}<br>{esc(m['when'])}</div>{acts}</div>")
+                  f"<div class=sub>{esc(m['title'])}<br>{esc(m['when'])}"
+                  + (f"<br>{esc(m['guests'])}" if m.get("guests") else "") + f"</div>{acts}</div>")
     side = ("<div class=side>"
             "<section><h3>Coming up</h3>" + ("".join(up) or "<p class=note>Nothing booked yet.</p>") + "</section>"
             "<section><h3>Links you've made</h3>" + ("".join(mine) or "<p class=note>None yet.</p>") + "</section>"
