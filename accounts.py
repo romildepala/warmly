@@ -1413,7 +1413,7 @@ def register(app, ctx):
                  "invite email and meeting types, for example one per company. All your calendars count as busy on every "
                  "page, so you can&rsquo;t be double-booked. People on one page never see your other pages.</p>"
                  + "".join(rows) +
-                 (f"<a class=btn href='/app/pages/new' style='margin-top:14px;display:inline-block'>Add a page</a>"
+                 (f"<a class=btn href='/app/pages/new' style='margin-top:14px;display:inline-flex;align-items:center;justify-content:center'>Add a page</a>"
                   if len(profiles_of(u)) < store.MAX_PROFILES + 1 else
                   "<p class=note>That&rsquo;s the most pages for one account.</p>")
                  + "</div><style>.opts{margin-top:8px}.opts summary{cursor:pointer;font-size:13px;color:var(--muted)}"
@@ -1481,7 +1481,7 @@ def register(app, ctx):
             r = RedirectResponse("/app/pages?notice=saved", status_code=303)
         else:
             send_page_confirm(u, prof, email)
-            inner = (f"<h1>Check {esc(email)}</h1><p class=lede>We sent a confirm link to <b>{esc(email)}</b>. "
+            inner = (f"<h1 style='overflow-wrap:anywhere'>Check {esc(email)}</h1><p class=lede>We sent a confirm link to <b>{esc(email)}</b>. "
                      f"<b>{esc(base_url().split('://')[-1])}/{esc(clean)}</b> is <b>Not live yet</b>: "
                      "it goes live once the link is pressed.</p>"
                      "<p class=note>Nothing arrived? Check spam, or press Resend on your pages list.</p>"
