@@ -53,4 +53,4 @@ Spec and rules: H-pages/SPEC.md
 - H5 Meeting types for one page: H-pages/h5-meeting-types-for-one-page.png
 - H6 Public page /brightline: H-pages/h6-public-page-brightline.png
 - H7 Home, every booking link with its meeting types: H-pages/h7-home-every-booking-link.png
-- H8 Add a page, pick which calendar it books into: H-pages/h8-add-a-link-pick-calendar.png
+- H8 Add a page, "Invites go to" decides the calendar: H-pages/h8-invites-go-to-decides-calendar.png

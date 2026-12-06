@@ -11,7 +11,7 @@ Designs: Paper, page "H. Pages per company" (PNG and JSX files are in this folde
 - H5 Meeting types for one page
 - H6 Public page
 - H7 Home: every booking link, each with its meeting types (added 2026-12-06 at the owner's request)
-- H8 Add a page: pick which calendar its meetings go in
+- H8 Add a page: "Invites go to" decides which calendar the meeting appears in
 
 ## Rules that must always hold
 
@@ -23,8 +23,8 @@ Designs: Paper, page "H. Pages per company" (PNG and JSX files are in this folde
 6. Invites come from hi@schrodingersmeeting.com with the page's display name. Examples: "Intro call with Harbour Labs" for the booker, "Intro call with Booker" for the host. Host-side emails go to the page's confirmed email. The "Private: X never sees your answer" line uses the page's name.
 7. Meeting types belong to one page. The URL is `/<page link>/<type slug>`. The same slug can exist on two different pages. `/<page1>/<page2's slug>` must not book page 2's type.
 8. Limits apply per page. The per-link-per-day limit counts per page. The per-IP limit stays per IP.
-9. Home shows every page. `/app` lists every page on the account, live or not, as one card each (H7). The card shows the page name, its full link with "Open" and "Copy link", every meeting type on that page with its own link (`/<page link>/<slug>`) and "Copy link", and the line "Meetings go in <calendar> · invites to <email>". Below the cards is "Add another booking link", which goes to `/app/pages/new`. "Coming up" tags each meeting with its page name. A new page appears on Home straight away, without switching to it.
-10. Each page has its own calendar for new meetings (H8). The account owner picks one of the account's connected calendars as the page's "Meetings go in" calendar, or connects a new one. A booking on that page creates its calendar event in that calendar, so an MVRX booking lands in the MVRX calendar. It defaults to the calendar the account already writes to. Rule 2 is unchanged: every connected calendar still counts as busy on every page.
+9. Home shows every page. `/app` lists every page on the account, live or not, as one card each (H7). The card shows the page name, its full link with "Open" and "Copy link", every meeting type on that page with its own link (`/<page link>/<slug>`) and "Copy link", and the line "Invites and meetings go to <email>". Below the cards is "Add another booking link", which goes to `/app/pages/new`. "Coming up" tags each meeting with its page name. A new page appears on Home straight away, without switching to it.
+10. The page's email decides its calendar (H8). The app only reads free/busy and never writes events into calendars. A booking's .ics invite is emailed to the page's "Invites go to" address, so the meeting appears in whichever calendar owns that email: an MVRX page with romil@mvrxlabs.com puts its meetings in the MVRX calendar. The add form says this under "Invites go to". There is no separate calendar picker. Rule 2 is unchanged: every connected calendar still counts as busy on every page.
 
 ## Data model
 
@@ -60,7 +60,6 @@ The table called `user_pages` in the code means meeting types. To avoid mixing t
 - `GET /app/use/<handle>`: switches the page you're editing (it must be one of your own pages), then redirects back. The H4 switcher links here.
 - `/app/types`: shows and adds meeting types for the current page only. The heading area names the page.
 - `GET /app`: Home. One card per page, in the order of `/app/pages`. Each card has the page link, its meeting types and links, and its calendar line (rule 9).
-- `/app/pages/new` and each page's settings also have `<select name="calendar">`, labelled "Meetings go in", listing the account's connected calendars (rule 10).
 - `/<handle>`: the public page for any page. Before confirmation it shows "This page isn't taking bookings yet".
 
 ## Edge cases
@@ -87,4 +86,4 @@ These run on a brand-new account each time.
 7. A booking on page 2 removes the same time from page 1.
 8. Page 2's host invite goes to page 2's email. The booker's invite shows page 2's name and never page 1's.
 9. `/app` (Home) shows both pages' links. Each link appears with its own meeting types: page 1's "Board call" is next to page 1's link, and page 2's "Pitch" is next to page 2's link. A page that isn't live yet is still listed.
-10. `/app/pages/new` has a "Meetings go in" calendar picker. In local mode, a booking on page 2 writes its event to the calendar picked for page 2 and not to page 1's.
+10. Page 2's invite (with its .ics) goes to page 2's email, which is check 8.
