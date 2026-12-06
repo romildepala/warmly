@@ -447,7 +447,7 @@ def register(app, ctx):
             "response_type": "code", "scope": GOOGLE_SCOPES, "access_type": "offline",
             "prompt": "consent", "include_granted_scopes": "true", "state": state})
         r = RedirectResponse("https://accounts.google.com/o/oauth2/v2/auth?" + q, status_code=303)
-        r.set_cookie("sm_oauth", f"{state}:{'1' if connect else '0'}", max_age=600, httponly=True,
+        r.set_cookie("sm_oauth", f"{state}:{'1' if connect else '0'}", max_age=1800, httponly=True,
                      secure=is_https(request), samesite="lax")
         return r
 
@@ -478,7 +478,11 @@ def register(app, ctx):
             store.add_calendar(me["id"], kind="google", label=info["email"].lower(),
                                refresh_token=tok["refresh_token"])
             _busy_cache.pop(me["id"], None)
-        r = signed_in(request, me, "/app/calendars?notice=connected" if saved[1:] == ["1"] else "/app")
+        dest = "/app/calendars?notice=connected" if saved[1:] == ["1"] else "/app"
+        if saved[1:] == ["1"] and "calendar" not in granted:
+            dest = ("/app/calendars?error=Google+didn%27t+share+your+calendar.+Try+again+and+tick+the+"
+                    "box+that+lets+us+see+when+you%27re+busy.")
+        r = signed_in(request, me, dest)
         r.delete_cookie("sm_oauth")
         return r
 
@@ -500,7 +504,7 @@ def register(app, ctx):
             "response_type": "code", "response_mode": "query", "scope": MS_SCOPES,
             "prompt": "select_account", "state": state})
         r = RedirectResponse(f"{MS_AUTH}/authorize?" + q, status_code=303)
-        r.set_cookie("sm_ms_oauth", state, max_age=600, httponly=True, secure=is_https(request), samesite="lax")
+        r.set_cookie("sm_ms_oauth", state, max_age=1800, httponly=True, secure=is_https(request), samesite="lax")
         return r
 
     @app.get("/auth/microsoft/callback")

@@ -708,6 +708,8 @@ def send_cancel(mid):
     # identical body to both - the blameless cancel
     body = f"{m['title']} — cancelled.\nThis one's off. You've got the time back."
     when = _local(m).strftime("%a %-d %b, %H:%M")
+    if m.get("tz"):
+        when += f" ({m['tz'].split('/')[-1].replace('_', ' ')} time)"
     body_html = design.email_html(
         heading="This one\u2019s off", intro="You&rsquo;ve got the time back. It&rsquo;s been taken out of your calendar.",
         details=(m["title"], [when]),
