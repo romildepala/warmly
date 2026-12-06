@@ -519,7 +519,7 @@ def register(app, ctx):
                  "<label for=tz>Your time zone</label>"
                  f"<select id=tz name=timezone>{zone_options(u['timezone'])}</select>"
                  "<button class=btn type=submit style='width:100%'>Create my page</button></form>")
-        script = ("const CHECK='/app/handle-check';" + ui.NAME_JS.replace("'\\u2713 /b/'+d.name+' is free'", "'\\u2713 '+d.name+' is free'")
+        script = ("const CHECK='/app/handle-check';" + ui.NAME_JS.replace("'\u2713 /b/'+d.name+' is free'", "'\u2713 '+location.host+'/'+d.name+' is free'")
                   .replace("('/b/'+d.name+': ')", "(d.name+': ')")
                   + "(function(){const t=Intl.DateTimeFormat().resolvedOptions().timeZone,s=document.getElementById('tz');"
                     "if(t&&!document.querySelector('#tz option:checked').dataset.user){if(![...s.options].some(o=>o.value===t))"
@@ -845,7 +845,7 @@ def register(app, ctx):
                  f"<div><label class=t for=bf>Gap between meetings (minutes)</label><input id=bf name=buffer_min type=number min=0 max=120 value={int(u['buffer_min'])}></div></div>"
                  f"<label class=t for=da>How far ahead people can book (days)</label><input id=da name=days_ahead type=number min=1 max=90 value={int(u['days_ahead'])}>"
                  "<button class=btn type=submit>Save</button></form>")
-        script = "const CHECK='/app/handle-check';" + ui.NAME_JS.replace("'\\u2713 /b/'+d.name+' is free'", "'\\u2713 '+d.name+' is free'").replace("('/b/'+d.name+': ')", "(d.name+': ')")
+        script = "const CHECK='/app/handle-check';" + ui.NAME_JS.replace("'\u2713 /b/'+d.name+' is free'", "'\u2713 '+location.host+'/'+d.name+' is free'").replace("('/b/'+d.name+': ')", "(d.name+': ')")
         return app_page(u, "/app/settings", "Hours & profile", inner, script=script,
                         notice="Saved." if notice == "saved" else "", error=error)
 
