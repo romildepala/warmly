@@ -568,6 +568,44 @@ def register(app, ctx):
                 f"<span class=grow></span><a class=sbtn href='/{esc(prof['handle'])}' target=_blank>Open</a>"
                 f"<button type=button class='sbtn go' data-copy='{esc(url)}'>Copy link</button></div>")
 
+    def all_pages_block(user):
+        """Home: every booking page at once, each with its link and its own meeting types."""
+        cards = []
+        for prof in profiles_of(user):
+            if not prof["handle"]:
+                continue
+            url = f"{base_url()}/{prof['handle']}"
+            live = is_live(prof)
+            types = "".join(
+                f"<div class=hp-type><span><b>{esc(t['title'])}</b> · {t['minutes']} min"
+                f"<i>/{esc(prof['handle'])}/{esc(t['slug'])}</i></span>"
+                f"<button type=button class=sbtn data-copy='{esc(url + '/' + t['slug'])}'>Copy</button></div>"
+                for t in store.list_pages(user["id"], profile_id=prof["id"]))
+            state = "" if live else (f"<div class=hp-wait>Not live yet: press the confirm link we emailed to "
+                                     f"{esc(prof['email'])}, or <a href='/app/pages'>resend it</a>.</div>")
+            cards.append(
+                f"<div class=hp-card><div class=hp-top><div><div class=lbl>{esc(prof['name'])} "
+                f"<span class=hp-em>· invites go to {esc(prof['email'])}</span></div>"
+                f"<div class=url>{esc(url.split('://')[-1])}</div></div><span class=grow></span>"
+                f"<a class=sbtn href='/{esc(prof['handle'])}' target=_blank>Open</a>"
+                f"<button type=button class='sbtn go' data-copy='{esc(url)}'>Copy link</button></div>{state}"
+                f"<div class=hp-types>{types or '<p class=note>No meeting types yet.</p>'}"
+                f"<a class=hp-edit href='/app/use/{esc(prof['handle'])}?next=/app/types'>Edit meeting types</a></div></div>")
+        return ("<div class=hp>" + "".join(cards)
+                + "<a class=hp-add href='/app/pages/new'>+ Add a booking page</a></div>"
+                "<style>.hp{display:grid;gap:14px;margin-bottom:32px}"
+                ".hp-card{background:#fff;border:1px solid var(--line);border-radius:20px;padding:20px 24px}"
+                ".hp-top{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.hp-top .grow{flex:1}"
+                ".hp-card .lbl{color:var(--muted);font-size:14px}.hp-em{font-size:13px}"
+                ".hp-card .url{font-size:20px;font-weight:600;letter-spacing:-.01em;word-break:break-all}"
+                ".hp-wait{margin-top:10px;font-size:14px;background:var(--note);color:var(--note-ink);border-radius:10px;padding:8px 12px}"
+                ".hp-types{margin-top:14px;border-top:1px solid var(--line);padding-top:6px;display:grid}"
+                ".hp-type{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;font-size:14px}"
+                ".hp-type i{display:block;font-style:normal;color:var(--muted);font-size:12px}"
+                ".hp-edit{font-size:13px;color:var(--accent-ink);font-weight:600;margin-top:6px}"
+                ".hp-add{justify-self:start;font-weight:600;color:var(--accent-ink);text-decoration:none;"
+                "border:1px dashed var(--field);border-radius:14px;padding:12px 18px}</style>")
+
     # ------------------------------------------------------------ public pages: privacy/terms
     # Google Search Console ownership files (proves we own the site, needed for
     # Google sign-in branding). Extra names can be added via GOOGLE_SITE_FILES.
@@ -892,7 +930,7 @@ def register(app, ctx):
             manage_upcoming=True,
             defaults=store.get_settings(f"u:{u['id']}:"), page_path=lambda sl: f"/{cur['handle']}/{sl}",
             standing_pages=user_pages_map(u, cur), standing_title="Your meeting types",
-            heading=greeting(u, zone), nav=nav_html(u, "/app", cur), after_heading=publink(cur), subtitle="")
+            heading=greeting(u, zone), nav=nav_html(u, "/app", cur), after_heading=all_pages_block(u), subtitle="")
         return HTMLResponse(html_)
 
     @app.post("/app/links")

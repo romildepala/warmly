@@ -188,4 +188,9 @@ check(len(store.list_profiles(bob_u["id"])) == store.MAX_PROFILES, "at most 10 e
 check("Harbour" not in bob.get("/app/pages").text and "annlee" not in bob.get("/app").text,
       "accounts never see each other's pages")
 
+home = ann.get("/app").text
+check(all(h in home for h in ("/annlee", "/harbour", "/annlee/intro", "/harbour/review", "Add a booking page")),
+      "Home shows every page's link and its own meeting types together")
+check("/ann-coach" not in home, "removed pages aren't listed")
+
 print("\nALL PAGE CHECKS PASSED")
