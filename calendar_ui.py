@@ -639,7 +639,8 @@ font:inherit;font-size:14px;color:var(--ink);text-decoration:none;cursor:pointer
 .acct .menu a:hover,.acct .menu button:hover{background:var(--soft)}
 .acct .menu form{margin:0}
 @media (max-width:720px){.acct .nm{display:none}.topbar{margin-bottom:28px}.pillnav{order:3;width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;justify-content:flex-start}
-.pillnav::-webkit-scrollbar{display:none}.pillnav a{white-space:nowrap;padding:8px 12px;flex-shrink:0}}
+.pillnav::-webkit-scrollbar{display:none}
+.pillnav:not(.end){-webkit-mask-image:linear-gradient(90deg,#000 85%,transparent);mask-image:linear-gradient(90deg,#000 85%,transparent)}.pillnav a{white-space:nowrap;padding:8px 12px;flex-shrink:0}}
 .appnav{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:28px;padding-bottom:16px;border-bottom:1px solid var(--line)}
 .appnav .brand{font-weight:600;margin-right:14px;text-decoration:none}
 .appnav a.tab{padding:8px 12px;border-radius:10px;text-decoration:none;font-size:14px;font-weight:500;color:#3D3D3A}
@@ -650,7 +651,7 @@ font:inherit;font-size:14px;color:var(--ink);text-decoration:none;cursor:pointer
 .appnav .who{font-size:13px;color:var(--muted);margin-right:6px}
 .publink{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-radius:20px;padding:20px 24px;margin-bottom:32px;box-shadow:0 1px 2px rgba(17,17,17,.04)}
 .publink .lbl{color:var(--muted);font-size:14px}
-.publink .url{font-size:20px;font-weight:600;letter-spacing:-.01em;word-break:break-all}
+.publink .url{font-size:20px;font-weight:600;letter-spacing:-.01em;overflow-wrap:anywhere;min-width:0}
 .publink .sbtn{height:44px;padding:0 18px;border-radius:12px;display:inline-flex;align-items:center;text-decoration:none;font-size:15px}
 .publink .grow{flex:1}
 .warnbox{background:#F6F1E6;color:#7A5A12;border-radius:14px;padding:14px 18px;margin-bottom:24px;font-size:14px}

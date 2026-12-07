@@ -199,4 +199,7 @@ check("/ann-coach" not in home, "removed pages aren't listed")
 check("Your meeting types" not in home and home.count("Website code") >= 3,
       "Home doesn't repeat one page's types in a side box; each type has its website code")
 
+fav = public.get("/favicon.ico")
+check(fav.status_code == 200 and "svg" in fav.headers["content-type"], "the site has an icon (no 404 on /favicon.ico)")
+
 print("\nALL PAGE CHECKS PASSED")

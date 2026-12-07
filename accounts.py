@@ -534,6 +534,11 @@ def register(app, ctx):
         nav = ("<header class=topbar>" + design.brand("/app") + page_switcher(user, cur) +
                "<nav class=pillnav>" + "".join(f"<a class='{'on' if href == active else ''}' href='{href}'>{label}</a>"
                                                for href, label in tabs) + "</nav>"
+               # phone: keep the open tab in view, and drop the edge fade once scrolled to the end
+               "<script>(function(){var n=document.currentScript.previousElementSibling,o=n.querySelector('.on');"
+               "if(o&&n.scrollWidth>n.clientWidth)n.scrollLeft=Math.max(0,o.offsetLeft-n.clientWidth/2+o.offsetWidth/2);"
+               "function f(){n.classList.toggle('end',n.scrollLeft+n.clientWidth>=n.scrollWidth-2)}"
+               "n.addEventListener('scroll',f,{passive:true});f()})()</script>"
                f"<details class=acct><summary><span class=av>{esc(name[:1].upper())}</span>"
                f"<span class=nm>{esc(name)}</span><svg viewBox='0 0 24 24' aria-hidden='true'><path d='m6 9 6 6 6-6'/></svg></summary>"
                f"<div class=menu><div class=em>{esc(user['email'])}</div>"
@@ -623,6 +628,15 @@ def register(app, ctx):
         if name not in site_files:
             return Response("Not found", status_code=404, media_type="text/plain")
         return Response(f"google-site-verification: {name}", media_type="text/html")
+
+    FAVICON = ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='#111'/>"
+               "<text x='32' y='45' font-family='Inter,Arial,sans-serif' font-size='38' font-weight='700' "
+               "text-anchor='middle' fill='#fff'>S</text></svg>")
+
+    @app.get("/favicon.ico")
+    @app.get("/favicon.svg")
+    def favicon():
+        return Response(FAVICON, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
 
     @app.get("/privacy", response_class=HTMLResponse)
     def privacy():
