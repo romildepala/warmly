@@ -555,8 +555,8 @@ def _vote_page(title, inner, under="No reply counts as yes. If either of you say
 def _not_found_page(what="link"):
     inner = (f"<div class='ds-mark grey'>{design.LOCK}</div>"
              "<h1>We can&rsquo;t find that meeting</h1>"
-             "<p class=lede>The link may be mistyped, or the meeting may already have started. "
-             "If you need a new one, ask whoever sent it.</p>"
+             "<p class=lede>Check the link was copied in full. Meeting links also stop working once the meeting "
+             "starts. If you need a new one, ask whoever sent it.</p>"
              "<div style='margin-top:28px'><a class='ds-btn ghost' href='/'>Go to the home page</a></div>")
     return HTMLResponse(design.simple_page("Not found", inner), status_code=404)
 

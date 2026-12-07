@@ -142,10 +142,10 @@ check(sorted(m["to"] for m in emailer.OUTBOX) == ["cy@example.com", "magic@examp
 # Flood limits: the same email can only book twice a week
 r = c.get("/book/work?len=30")
 starts = re.findall(r"start=([0-9T:\-]+Z)&", r.text)
-for s_ in starts[:2]:
+for s_ in (starts[0], starts[4]):  # spaced apart, so a buffer between meetings can't block the second
     c.post("/book/work", data={"start": s_, "length": "30", "name": "Fl", "email": "flood@example.com",
                                "title": "x", "where_type": "video"})
-r = c.post("/book/work", data={"start": starts[3], "length": "30", "name": "Fl", "email": "Flood@example.com",
+r = c.post("/book/work", data={"start": starts[8], "length": "30", "name": "Fl", "email": "Flood@example.com",
                                "title": "x", "where_type": "video"})
 check(r.status_code == 429 and "this week" in r.text, "third booking from the same email is refused")
 

@@ -417,6 +417,7 @@ section.block .sub{color:var(--muted);text-align:center;max-width:560px;margin:0
 .final{text-align:center;padding:72px 0 40px}
 .final h2{font-size:30px;letter-spacing:-.02em;margin:0 0 20px}
 footer{color:#9ca3af;font-size:13px;text-align:center;padding:30px 0 40px}
+@media (max-width:600px){.top .topget{display:none}}
 @media (max-width:760px){.steps,.rules{grid-template-columns:1fr}.hero{padding:40px 0 36px}.hero p{font-size:17px}}
 """
 
@@ -424,8 +425,8 @@ footer{color:#9ca3af;font-size:13px;text-align:center;padding:30px 0 40px}
 def landing_page() -> str:
     body = f"""<style>{LANDING_CSS}</style><div class=land>
 <header class=top><a class=brand href="/"><i>S</i>Schr&ouml;dinger&rsquo;s Meeting</a>
-<span style="display:flex;gap:8px"><a class="btn ghost" style="height:40px;margin:0;padding:0 18px" href="/login">Sign in</a>
-<a class="btn" style="height:40px;margin:0;padding:0 18px" href="/login">Get your booking page</a></span></header>
+<span style="display:flex;gap:8px"><a class="btn ghost" style="height:40px;margin:0;padding:0 18px;white-space:nowrap" href="/login">Sign in</a>
+<a class="btn topget" style="height:40px;margin:0;padding:0 18px;white-space:nowrap" href="/login">Get your booking page</a></span></header>
 
 <section class=hero>
  <span class=eyebrow>Both on and off, until you each decide</span>
@@ -637,7 +638,8 @@ box-shadow:0 12px 32px rgba(17,17,17,.1);padding:8px;min-width:220px;z-index:20}
 font:inherit;font-size:14px;color:var(--ink);text-decoration:none;cursor:pointer}
 .acct .menu a:hover,.acct .menu button:hover{background:var(--soft)}
 .acct .menu form{margin:0}
-@media (max-width:720px){.acct .nm{display:none}.topbar{margin-bottom:28px}.pillnav{order:3;width:100%;justify-content:space-between}}
+@media (max-width:720px){.acct .nm{display:none}.topbar{margin-bottom:28px}.pillnav{order:3;width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;justify-content:flex-start}
+.pillnav::-webkit-scrollbar{display:none}.pillnav a{white-space:nowrap;padding:8px 12px;flex-shrink:0}}
 .appnav{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:28px;padding-bottom:16px;border-bottom:1px solid var(--line)}
 .appnav .brand{font-weight:600;margin-right:14px;text-decoration:none}
 .appnav a.tab{padding:8px 12px;border-radius:10px;text-decoration:none;font-size:14px;font-weight:500;color:#3D3D3A}
@@ -658,7 +660,9 @@ font:inherit;font-size:14px;color:var(--ink);text-decoration:none;cursor:pointer
 .panel .row2>div{flex:1;min-width:160px}
 .listrow{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
 .listrow:first-of-type{border-top:0}
-.listrow .sub{color:var(--muted);font-size:13px}
+.listrow .sub{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.listrow>div:first-child{min-width:0}
+@media (max-width:600px){.listrow{flex-direction:column;align-items:stretch}.listrow .acts{flex-wrap:wrap}}
 .listrow .err{color:#B42318;font-size:13px}
 .gbtn{display:flex;align-items:center;justify-content:center;gap:10px;height:52px;padding:0 18px;border:1px solid var(--field);border-radius:14px;background:#fff;color:var(--ink);font:inherit;font-weight:600;text-decoration:none;cursor:pointer}
 .gbtn:hover{border-color:var(--ink)}
