@@ -270,7 +270,7 @@ def register(app, ctx: dict):
         "new_site_day": int(os.getenv("LIMIT_NEW_SITE_DAY", "200")),
         "book_per_email_week": int(os.getenv("LIMIT_BOOK_PER_EMAIL_WEEK", "2")),
         "book_per_link_day": int(os.getenv("LIMIT_BOOK_PER_LINK_DAY", "10")),
-        "book_per_ip_hour": int(os.getenv("LIMIT_BOOK_PER_IP_HOUR", "5")),
+        "book_per_ip_hour": int(os.getenv("LIMIT_BOOK_PER_IP_HOUR", "20")),
     }
     ip_hits = {}
 
